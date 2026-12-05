@@ -6,7 +6,7 @@ import numpy as np
 # 所有可调阈值集中在这里，后面扫描参数只改这一段
 # ======================================================================
 CoinName = "BTC"
-CSV_PATH = rf"F:\Python\BianceStrategy\re\BianceData\{CoinName}USDT\3d\{CoinName}USDT_futures_3d.csv"
+CSV_PATH = rf"D:\Python\BianceStrategy\re\BianceData\{CoinName}USDT\3d\{CoinName}USDT_futures_3d.csv"
 OUT_PATH = "../short_trades_3d.csv"
 
 # ---------- 资金与杠杆 ----------

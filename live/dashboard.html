@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>币安 3 日线信号面板</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --line:#252a34; --text:#e6e8ee; --dim:#8b93a7;
+    --green:#22c55e; --red:#ef4444; --yellow:#eab308; --blue:#3b82f6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}
+  header{padding:16px 22px;border-bottom:1px solid var(--line);
+         display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
+  .pill{padding:3px 10px;border-radius:20px;font-size:12px;border:1px solid var(--line);
+        background:#1d222b;color:var(--dim)}
+  .pill.ok{color:var(--green);border-color:#1e4d31;background:#10231a}
+  .pill.bad{color:var(--red);border-color:#5b2222;background:#2a1414}
+  .pill.warn{color:var(--yellow);border-color:#5c4a12;background:#241f0d}
+  main{padding:18px 22px;display:grid;gap:18px}
+  .row{display:grid;gap:18px}
+  .cards{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .card .k{color:var(--dim);font-size:12px}
+  .card .v{font-size:20px;font-weight:600;margin-top:4px}
+  .sig{border-left:4px solid var(--green)}
+  .sig.short{border-left-color:var(--red)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--dim);font-weight:500;cursor:pointer;user-select:none;position:sticky;top:0;background:var(--bg)}
+  tbody tr:hover{background:#1b1f28;cursor:pointer}
+  tbody tr.sel{background:#1d2535}
+  .pos{color:var(--green)} .neg{color:var(--red)} .muted{color:var(--dim)}
+  .tag{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px}
+  .tag.long{background:#10231a;color:var(--green)}
+  .tag.short{background:#2a1414;color:var(--red)}
+  .tag.none{background:#1d222b;color:var(--dim)}
+  .tag.conflict{background:#241f0d;color:var(--yellow)}
+  .grid2{grid-template-columns:1.3fr 1fr}
+  @media(max-width:1100px){.grid2{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .panel h2{margin:0;padding:11px 16px;font-size:13px;font-weight:600;
+            border-bottom:1px solid var(--line);color:var(--dim)}
+  .panel .body{padding:12px 16px;max-height:420px;overflow:auto}
+  #chart{width:100%;height:330px;display:block}
+  input[type=search]{background:#1d222b;border:1px solid var(--line);color:var(--text);
+                     padding:6px 10px;border-radius:6px;width:170px;outline:none}
+  pre{margin:0;font:12px/1.6 Consolas,monospace;color:var(--dim);white-space:pre-wrap}
+  .ctrls{display:flex;gap:14px;flex-wrap:wrap;align-items:center;
+         padding:8px 16px;border-bottom:1px solid var(--line);font-size:12px;color:var(--dim)}
+  .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .seg button{background:#1d222b;color:var(--dim);border:0;padding:4px 10px;cursor:pointer;font-size:12px}
+  .seg button.on{background:#2a3550;color:#cfe0ff}
+  label.ma{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+  label.ma input{accent-color:#3b82f6}
+  .swatch{display:inline-block;width:9px;height:9px;border-radius:2px}
+  .foot{color:var(--dim);font-size:12px;padding:6px 22px 26px}
+</style>
+</head>
+<body>
+<header>
+  <h1>币安 3 日线信号</h1>
+  <span id="h-run" class="pill">运行 · 读取中</span>
+  <span id="h-data" class="pill">数据 · 读取中</span>
+  <span id="h-next" class="pill">下次换线 · —</span>
+  <span id="h-task" class="pill">定时 · —</span>
+  <span style="flex:1"></span>
+  <span id="h-time" class="pill"></span>
+</header>
+
+<main>
+  <section class="row cards" id="cards"></section>
+
+  <section class="row grid2">
+    <div class="panel">
+      <h2>全量清单 <span class="muted" id="tcount"></span>
+        <input type="search" id="q" placeholder="搜索币种…" style="float:right;margin-top:-4px">
+      </h2>
+      <div class="body" style="max-height:560px">
+        <table id="tbl">
+          <thead><tr>
+            <th data-k="coin">币种</th><th data-k="close">收盘</th>
+            <th data-k="ma10">MA10</th><th data-k="ma21">MA21</th>
+            <th data-k="chg">3日%</th><th data-k="dec">结论</th><th>理由</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 id="chart-title">3 日线</h2>
+      <div class="ctrls">
+        <div class="seg" id="range">
+          <button data-n="80">80</button>
+          <button data-n="150" class="on">150</button>
+          <button data-n="300">300</button>
+          <button data-n="0">全部</button>
+        </div>
+        <span>均线：</span>
+        <div id="malist" style="display:flex;gap:10px;flex-wrap:wrap"></div>
+      </div>
+      <canvas id="chart"></canvas>
+      <div class="body" style="max-height:170px">
+        <pre id="detail">点击左侧任一币种查看 K 线</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>最近运行</h2>
+    <div class="body"><pre id="logs">读取中…</pre></div>
+  </section>
+</main>
+<div class="foot">本地面板 · 每 30 秒自动刷新 · 只读，不会触发任何交易</div>
+
+<script>
+const MA_COLORS = {"10":"#3b82f6","21":"#eab308","99":"#a855f7",
+                   "120":"#ec4899","180":"#14b8a6","365":"#f97316"};
+const STATE = { range:150, mas:{"10":true,"21":true,"99":true,"120":false,"180":false,"365":false} };
+let SCAN = [], SORT = {k:'coin', asc:true}, SEL = null, COUNTDOWN = null, COUNTDOWN_PRETTY = '';
+
+/* 距下次换线的实时倒计时 */
+function tickCountdown(){
+  const el=document.getElementById('h-next');
+  if(!COUNTDOWN){ el.className='pill'; el.textContent='下次换线 · '+(COUNTDOWN_PRETTY||'—'); return; }
+  const ms = COUNTDOWN - Date.now();
+  if(ms <= 0){ el.className='pill warn'; el.textContent='换线点已到 · 等待 08:00 运行'; return; }
+  const h=Math.floor(ms/3600000), m=Math.floor(ms%3600000/60000);
+  const left = h>24 ? Math.floor(h/24)+'天'+(h%24)+'小时' : h+'小时'+m+'分';
+  el.className='pill '+(h<2?'warn':'ok');
+  el.textContent='换线 '+COUNTDOWN_PRETTY+' · 还有 '+left;
+}
+setInterval(tickCountdown, 1000);
+
+function fmt(v, d){
+  if(v===null||v===undefined||v===''||isNaN(v)) return '—';
+  const a=Math.abs(v);
+  const p = d!==undefined?d:(a>=1000?1:a>=100?2:a>=1?3:a>=0.01?5:8);
+  return Number(v).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:p});
+}
+function cls(x){ return x>0?'pos':x<0?'neg':'muted'; }
+async function j(u){ const r=await fetch(u); if(!r.ok) throw new Error(u+' '+r.status); return r.json(); }
+
+/* ---------- 均线勾选框 ---------- */
+(function buildMaBoxes(){
+  const box=document.getElementById('malist');
+  box.innerHTML=Object.keys(MA_COLORS).map(p=>`
+    <label class="ma">
+      <input type="checkbox" data-ma="${p}" ${STATE.mas[p]?'checked':''}>
+      <span class="swatch" style="background:${MA_COLORS[p]}"></span>MA${p}
+    </label>`).join('');
+  box.querySelectorAll('input').forEach(inp=>{
+    inp.onchange=()=>{ STATE.mas[inp.dataset.ma]=inp.checked; if(SEL) drawChart(SEL); };
+  });
+})();
+
+document.querySelectorAll('#range button').forEach(b=>{
+  b.onclick=()=>{
+    document.querySelectorAll('#range button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    STATE.range = b.dataset.n==='0' ? 9999 : Number(b.dataset.n);
+    if(SEL) drawChart(SEL);
+  };
+});
+
+/* ---------- 顶部状态 ---------- */
+async function loadStatus(){
+  try{
+    const s = await j('/api/status');
+    const hr=document.getElementById('h-run'), hd=document.getElementById('h-data');
+    if(s.last_run && s.last_run.status){
+      const st=s.last_run.status;
+      hr.className='pill '+(st==='ok'?'ok':st==='failed'?'bad':'warn');
+      hr.textContent='运行 · '+(st==='ok'?'正常':st)+' · '+(s.last_run.finished||s.last_run.started||'');
+    }else{ hr.className='pill warn'; hr.textContent='运行 · 还没跑过'; }
+    hd.className='pill '+(s.data_days<=1?'ok':s.data_days<=3?'warn':'bad');
+    hd.textContent='数据 · 截止 '+s.data_through+'（'+(s.data_days>=0?s.data_days+'天前':'无数据')+'）';
+    COUNTDOWN_PRETTY = s.next_close || '';
+    COUNTDOWN = s.next_close_ts ? new Date(s.next_close_ts).getTime() : null;
+    tickCountdown();
+    const t=document.getElementById('h-task');
+    if(s.task && s.task['Last Result']!==undefined){
+      const bad = s.task['Last Result']!=='0';
+      t.className='pill '+(bad?'bad':'ok');
+      t.textContent='定时 · '+(s.task['Next Run Time']||'—');
+    }else{ t.className='pill warn'; t.textContent='定时 · 查不到'; }
+    document.getElementById('h-time').textContent=s.now;
+    renderCards(s);
+  }catch(e){ console.error(e); }
+}
+
+function renderCards(s){
+  const box=document.getElementById('cards');
+  const longs=SCAN.filter(x=>x.decision==='开多'), shorts=SCAN.filter(x=>x.decision==='开空');
+  const fresh=SCAN.filter(x=>x.status==='换线').length;
+  const items=[
+    {k:'今日换线', v:fresh+' / '+SCAN.length, c:''},
+    {k:'开多信号', v:longs.length, c:longs.length?'sig':''},
+    {k:'开空信号', v:shorts.length, c:shorts.length?'sig short':''},
+    {k:'上次运行耗时', v:(s.last_run&&s.last_run.elapsed?s.last_run.elapsed+'s':'—'), c:''},
+  ];
+  box.innerHTML=items.map(i=>`<div class="card ${i.c}"><div class="k">${i.k}</div><div class="v">${i.v}</div></div>`).join('');
+}
+
+async function loadScan(){
+  const d = await j('/api/scan');
+  SCAN = d.rows||[];
+  document.getElementById('tcount').textContent='（'+SCAN.length+' 个币 · '+d.asof+'）';
+  renderTable();
+}
+
+function renderTable(){
+  const q=(document.getElementById('q').value||'').toUpperCase();
+  let rows=SCAN.filter(r=>!q||r.coin.toUpperCase().includes(q));
+  const k=SORT.k;
+  rows.sort((a,b)=>{
+    if(k==='coin') return SORT.asc? a.coin.localeCompare(b.coin): b.coin.localeCompare(a.coin);
+    const av=a[k], bv=b[k];
+    if(av===null||av===undefined) return 1;
+    if(bv===null||bv===undefined) return -1;
+    return SORT.asc? av-bv : bv-av;
+  });
+  const tb=document.querySelector('#tbl tbody');
+  tb.innerHTML=rows.map(r=>{
+    const t=r.decision==='开多'?'long':r.decision==='开空'?'short':r.decision==='冲突'?'conflict':'none';
+    const sel=(SEL===r.coin)?' class="sel"':'';
+    return `<tr data-coin="${r.coin}"${sel}>
+      <td>${r.coin}</td>
+      <td>${fmt(r.close)}</td>
+      <td>${fmt(r.ma10)}</td>
+      <td>${fmt(r.ma21)}</td>
+      <td class="${cls(r.chg)}">${r.chg===null?'—':(r.chg>0?'+':'')+r.chg.toFixed(2)}</td>
+      <td><span class="tag ${t}">${r.decision||'不开'}</span></td>
+      <td class="muted" style="text-align:left;max-width:330px;overflow:hidden;text-overflow:ellipsis">${r.reason||''}</td>
+    </tr>`;
+  }).join('');
+  tb.querySelectorAll('tr').forEach(tr=>tr.onclick=()=>{ SEL=tr.dataset.coin; renderTable(); drawChart(SEL); });
+}
+
+document.querySelectorAll('#tbl th[data-k]').forEach(th=>{
+  th.onclick=()=>{ const k=th.dataset.k; SORT.asc=(SORT.k===k)?!SORT.asc:true; SORT.k=k; renderTable(); };
+});
+document.getElementById('q').oninput=renderTable;
+
+/* ---------- K 线 ---------- */
+async function drawChart(coin){
+  if(!coin) return;
+  const d=await j('/api/kline?coin='+encodeURIComponent(coin)+'&n='+STATE.range);
+  const bars=d.bars||[];
+  document.getElementById('chart-title').textContent=coin+' 3 日线（显示 '+bars.length+' / 共 '+d.total+' 根）';
+  if(!bars.length){ document.getElementById('detail').textContent='没有数据'; return; }
+
+  const on = Object.keys(STATE.mas).filter(p=>STATE.mas[p]);
+  const cv=document.getElementById('chart');
+  const W=cv.clientWidth, H=330;
+  cv.width=W*devicePixelRatio; cv.height=H*devicePixelRatio;
+  const g=cv.getContext('2d'); g.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  g.clearRect(0,0,W,H);
+
+  const padL=10,padR=62,padT=16,padB=18;
+  const iw=W-padL-padR, ih=H-padT-padB;
+
+  let hi=-Infinity, lo=Infinity;
+  bars.forEach(b=>{ hi=Math.max(hi,b.h); lo=Math.min(lo,b.l); });
+  on.forEach(p=>bars.forEach(b=>{ const v=b.m[p]; if(v!=null){ hi=Math.max(hi,v); lo=Math.min(lo,v); }}));
+  const span=hi-lo||1; hi+=span*0.05; lo-=span*0.05;
+  const y=v=>padT+ih*(hi-v)/(hi-lo);
+  const step=iw/bars.length, bw=Math.max(1,step*0.62);
+
+  g.strokeStyle='#222731'; g.fillStyle='#8b93a7'; g.font='11px Consolas'; g.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const v=lo+(hi-lo)*i/4, yy=y(v);
+    g.beginPath(); g.moveTo(padL,yy); g.lineTo(W-padR,yy); g.stroke();
+    g.fillText(fmt(v), W-padR+6, yy+4);
+  }
+
+  bars.forEach((b,i)=>{
+    const x=padL+step*i+step/2, up=b.c>=b.o;
+    g.strokeStyle=up?'#22c55e':'#ef4444'; g.fillStyle=up?'#22c55e':'#ef4444';
+    g.beginPath(); g.moveTo(x,y(b.h)); g.lineTo(x,y(b.l)); g.stroke();
+    const y1=y(Math.max(b.o,b.c)), y2=y(Math.min(b.o,b.c));
+    g.fillRect(x-bw/2,y1,bw,Math.max(1,y2-y1));
+  });
+
+  on.forEach(p=>{
+    g.strokeStyle=MA_COLORS[p]; g.lineWidth=1.3; g.beginPath();
+    let started=false;
+    bars.forEach((b,i)=>{
+      const v=b.m[p]; if(v==null) return;
+      const x=padL+step*i+step/2, yy=y(v);
+      started? g.lineTo(x,yy) : (g.moveTo(x,yy), started=true);
+    });
+    g.stroke();
+  });
+
+  /* 图例：颜色 + 名称 + 最新值 */
+  let lx=padL;
+  g.font='11px Consolas';
+  on.forEach(p=>{
+    const v=bars[bars.length-1].m[p];
+    const txt=`MA${p} ${v==null?'—':fmt(v)}`;
+    g.fillStyle=MA_COLORS[p]; g.fillRect(lx,7,9,9);
+    g.fillStyle='#c8cee0'; g.fillText(txt,lx+13,15);
+    lx += 13 + g.measureText(txt).width + 16;
+  });
+
+  const last=bars[bars.length-1];
+  const mas = Object.keys(MA_COLORS).map(p=>{
+    const v=last.m[p];
+    return `MA${p} ${v==null?'—':fmt(v)}`;
+  });
+  document.getElementById('detail').textContent =
+    `${coin}   起线 ${d.first}   共 ${d.total} 根\n`+
+    `本根 ${d.last_start} 开 → ${d.last_close} 收\n`+
+    `>>> 下一根 ${d.next_open} 开启\n`+
+    `开 ${fmt(last.o)}   高 ${fmt(last.h)}   低 ${fmt(last.l)}   收 ${fmt(last.c)}\n`+
+    mas.join('   ');
+}
+
+async function loadLogs(){
+  try{ const d=await j('/api/logs');
+       document.getElementById('logs').textContent=d.text||'（暂无日志）'; }catch(e){}
+}
+
+async function tick(){ await loadStatus(); await loadScan(); await loadLogs(); if(SEL) drawChart(SEL); }
+tick(); setInterval(tick,30000);
+window.addEventListener('resize',()=>{ if(SEL) drawChart(SEL); });
+</script>
+</body>
+</html>

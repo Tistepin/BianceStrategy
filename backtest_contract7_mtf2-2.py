@@ -27,11 +27,11 @@ import numpy as np
 import pandas as pd
 
 # ================= 1. 参数与基础设置 =================
-CoinName = "DOGE"
+CoinName = "BTC"
 fileName = f"{CoinName}USDT_futures_3d.csv"
 DATA_PATH = rf"re\{fileName}"
 if not os.path.exists(DATA_PATH):
-    DATA_PATH = rf"F:\Python\BianceStrategy\re\BianceData\{CoinName}USDT\3d\{fileName}"
+    DATA_PATH = rf"D:\Python\BianceStrategy\re\BianceData\{CoinName}USDT\3d\{fileName}"
 
 INITIAL_CAPITAL = 10000.0
 LEVERAGE = 5
@@ -178,11 +178,11 @@ def build_signals(df):
 # ================= 3. 日线数据 =================
 def load_daily(coin):
     """优先读 1d 目录；没有就从 csvYear_All 的 1m 数据重建。"""
-    d1 = rf"F:\python\BianceStrategy\re\BianceData\{coin}USDT\1d\{coin}USDT_futures_1d.csv"
+    d1 = rf"D:\python\BianceStrategy\re\BianceData\{coin}USDT\1d\{coin}USDT_futures_1d.csv"
     if os.path.exists(d1):
         d = pd.read_csv(d1)
     else:
-        src_dir = rf"F:\python\BianceStrategy\re\BianceData\{coin}USDT\csvYear_All"
+        src_dir = rf"D:\python\BianceStrategy\re\BianceData\{coin}USDT\csvYear_All"
         files = sorted(glob.glob(os.path.join(src_dir, f"{coin}USDT_*.csv")))
         if not files:
             raise FileNotFoundError(f"找不到日线或 1m 数据: {src_dir}")

@@ -274,7 +274,8 @@ if __name__ == "__main__":
         # "SOL", "BNB", "XRP", "TRX", "ZEC", "DOGE", "LINK",
         # "XLM", "ADA", "UNI", "NEAR", "BCH", "DOT", "TAO", "ENA",
         # "1000SHIB", "QNT", "1000PEPE"
-        "DYDX","SUI","IDO","XMR","FIL","ARB","LTC","INJ","TIA","ZRO","RUNE","SAND"
+        # "DYDX","SUI","IDO","XMR","FIL","ARB","LTC","INJ","TIA","ZRO","RUNE","SAND"
+        "BTC"
     }
 
     valid_symbols = get_valid_futures_symbols()
