@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 开空判定 —— 逐条复刻 kong/kong_backtest_contract8.py。
 
@@ -24,6 +24,7 @@ MA_PERIODS = [10, 21, 99, 120, 180, 365]
 
 
 def _na(v) -> bool:
+    """统一判断 NaN / None。"""
     try:
         return bool(pd.isna(v))
     except Exception:
@@ -34,6 +35,7 @@ def _na(v) -> bool:
 # 指标准备（原文件 96~153 行）
 # ======================================================================
 def prepare(df3: pd.DataFrame) -> pd.DataFrame:
+    """算均线和所有信号要用的中间列（实体/影线/死叉/前K字段）。"""
     df = df3.copy()
     for c in ("open", "high", "low", "close", "volume"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -81,6 +83,7 @@ def prepare(df3: pd.DataFrame) -> pd.DataFrame:
 # 小工具（原文件 158~190 行）
 # ======================================================================
 def _is_death_cross_recent(df, i: int, window: int = 1) -> bool:
+    """当前或前 window 根内是否发生过死叉。"""
     for k in range(max(1, i - window), i + 1):
         if bool(df["death_cross"].iloc[k]):
             return True
@@ -88,6 +91,7 @@ def _is_death_cross_recent(df, i: int, window: int = 1) -> bool:
 
 
 def _recent_death_cross_idx(df, i: int, window: int = 1) -> int | None:
+    """返回最近一次死叉的索引，没有就 None。"""
     for k in range(i, max(1, i - window) - 1, -1):
         if bool(df["death_cross"].iloc[k]):
             return k
@@ -95,6 +99,7 @@ def _recent_death_cross_idx(df, i: int, window: int = 1) -> int | None:
 
 
 def _is_break_below_ma180(df, i: int) -> bool:
+    """是否属于「从 MA180 上方跌破、且同时跌破 MA99/120」的形态（用于豁免距离过滤）。"""
     r = df.iloc[i]
     if _na(r["ma99"]) or _na(r["ma120"]) or _na(r["ma180"]):
         return False
@@ -237,6 +242,7 @@ def basis(df, i: int) -> tuple[bool, str]:
 # 开盘前的 4 道过滤（原文件 384~500 行）
 # ======================================================================
 def _pass_prev_kline(df, i: int) -> tuple[bool, str]:
+    """前一根 K 线质量：前阳要吞没，前阴下影不能太长。"""
     if i < 1:
         return False, "没有前一根 K 线"
     r = df.iloc[i]
@@ -255,6 +261,7 @@ def _pass_prev_kline(df, i: int) -> tuple[bool, str]:
 
 
 def _pass_ma180(df, i: int, open_price: float) -> tuple[bool, str]:
+    """MA180 距离与斜率：太近不开，下方太远不开（刚破位可豁免）。"""
     ma180 = df["ma180"].iloc[i]
     if not _na(ma180) and ma180 > 0:
         dist = abs(open_price - ma180) / open_price
@@ -274,6 +281,7 @@ def _pass_ma180(df, i: int, open_price: float) -> tuple[bool, str]:
 
 
 def _pass_tp_distance(df, i: int, open_price: float) -> tuple[bool, str]:
+    """止盈空间：距 MA99/120/180/365 任一条太近就不开。"""
     if PS.MIN_DIST_TP_MA_PCT <= 0:
         return True, ""
     for p in PS.MA_TP_LIST:
@@ -288,6 +296,7 @@ def _pass_tp_distance(df, i: int, open_price: float) -> tuple[bool, str]:
 
 
 def _pass_death_cross_near(df, i: int, open_price: float) -> tuple[bool, str]:
+    """开仓价离死叉收盘价太远，就不算「刚死叉追空」。"""
     if PS.DEATH_CROSS_NEAR_PCT <= 0:
         return True, ""
     idx = _recent_death_cross_idx(df, i, PS.DEATH_CROSS_WINDOW_1A)
@@ -304,6 +313,7 @@ def _pass_death_cross_near(df, i: int, open_price: float) -> tuple[bool, str]:
 
 
 def _is_death_cross_strong_break(df, i: int) -> bool:
+    """死叉后收盘距均线够远，算强势破位（可跳过死叉距离检查）。"""
     if PS.DEATH_CROSS_1A_STRONG_BREAK_PCT <= 0:
         return False
     r = df.iloc[i]

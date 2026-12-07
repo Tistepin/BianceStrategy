@@ -20,6 +20,7 @@ MA_COLS = [f"MA{p}" for p in PL.LOOKBACK_MA]
 # 指标准备（对应原文件 126~141 行）
 # ======================================================================
 def prepare(df3: pd.DataFrame) -> pd.DataFrame:
+    """算 6 条均线和 K 线形态列，供 evaluate 使用。"""
     df = df3.copy()
     for c in ("open", "high", "low", "close", "volume"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -43,6 +44,7 @@ def prepare(df3: pd.DataFrame) -> pd.DataFrame:
 
 
 def _na(v) -> bool:
+    """统一判断 NaN / None。"""
     return v is None or (isinstance(v, float) and pd.isna(v)) or pd.isna(v)
 
 

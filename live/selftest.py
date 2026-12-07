@@ -35,6 +35,7 @@ def case(fn):
 
 
 def _bars(days: list[str], base: float = 1.0) -> pd.DataFrame:
+    """造一段 3 日线测试数据。"""
     t = pd.to_datetime(days) + pd.Timedelta(hours=C.TZ_OFFSET_HOURS)
     n = len(days)
     return pd.DataFrame({
@@ -50,6 +51,7 @@ def _bars(days: list[str], base: float = 1.0) -> pd.DataFrame:
 # ======================================================================
 @case
 def test_3d分组():
+    """6 天应合成 2 根，OHLC 和成交量正确。"""
     df = _bars([f"2024-01-0{d}" for d in range(1, 7)])
     out = build.build_3d(df, {})
     assert len(out) == 2, f"6 天应合成 2 根，得到 {len(out)}"
@@ -63,6 +65,7 @@ def test_3d分组():
 
 @case
 def test_跨年重新锚定():
+    """跨年时旧年收尾、新年 1 月 1 日重新起线。"""
     df = _bars(["2023-12-30", "2023-12-31", "2024-01-01", "2024-01-02"])
     out = build.build_3d(df, {})
     assert len(out) == 2, f"跨年应断成 2 根，得到 {len(out)}"
@@ -75,6 +78,7 @@ def test_跨年重新锚定():
 @case
 def test_晚上市吸附():
     # 2024 年数据从 6 月才开始 -> 锚点应吸附到 06-01
+    """晚上线的币，锚点吸附到数据首日。"""
     df = _bars(["2024-06-01", "2024-06-02", "2024-06-03"])
     out = build.build_3d(df, {2024: pd.Timestamp("2024-01-01").date()})
     assert out["time"].iloc[0] == pd.Timestamp("2024-06-01 08:00"), \
@@ -84,6 +88,7 @@ def test_晚上市吸附():
 
 @case
 def test_换线状态判定():
+    """fresh / stale / upcoming 三态判定。"""
     df3 = pd.DataFrame({"time": [pd.Timestamp("2024-01-01 08:00")]})
     fresh = build.bar_state(df3, last_daily_date=pd.Timestamp("2024-01-03").date(),
                             now_ts=pd.Timestamp("2024-01-04 09:00"))
@@ -101,6 +106,7 @@ def test_换线状态判定():
 
 @case
 def test_历史改动只报非尾部():
+    """只报警历史区间；末尾没走完的那根允许变。"""
     old = _bars(["2024-01-01", "2024-01-04", "2024-01-07", "2024-01-10"])
     new = old.copy()
     new.loc[1, "close"] = 99.0     # 历史中间被改
@@ -113,6 +119,7 @@ def test_历史改动只报非尾部():
 
 @case
 def test_SYMBOLS解析():
+    """注释行被忽略，None 保留。"""
     src = (
         "SYMBOLS = {\n"
         '    "AVAX": "2020-09-24",\n'
@@ -130,6 +137,7 @@ def test_SYMBOLS解析():
 
 @case
 def test_时间戳换算():
+    """北京时间 08:00 应等于 UTC 00:00。"""
     ms = F.to_ms(pd.Timestamp("2024-01-01 08:00"))
     assert ms == 1704067200000, f"北京 08:00 应等于 UTC 00:00，得到 {ms}"
     return "北京时间 → epoch 换算正确（不受本机时区影响）"
@@ -137,6 +145,7 @@ def test_时间戳换算():
 
 @case
 def test_缺均线列不崩():
+    """改了 LOOKBACK_MA 也只给提示，不抛 KeyError。"""
     df = _bars(["2024-01-01", "2024-01-04"])
     res = rules_long.evaluate(df, 1)
     assert res["ok"] is False
@@ -146,6 +155,7 @@ def test_缺均线列不崩():
 
 @case
 def test_价格格式化():
+    """小币/大币/百分比的显示格式。"""
     assert report.fmt_price(0.0045934) == "0.0045934"
     assert report.fmt_price(1308.7) == "1,308.7"
     assert report.fmt_pct(-0.1462) == "-14.6%"
@@ -155,6 +165,7 @@ def test_价格格式化():
 @case
 def test_1m转日线():
     # 北京时间 08:00 是 UTC 日界：07:59 属于前一天
+    """1m 聚合成日线时按 UTC 日界切分。"""
     rows = [
         ("2024-01-01 08:00", 1.0, 2.0, 0.5, 1.5, 10),
         ("2024-01-01 08:01", 1.5, 3.0, 1.0, 2.0, 20),
@@ -179,6 +190,7 @@ def test_1m转日线():
 
 @case
 def test_覆盖保护():
+    """已收盘 K 线突变会被拦下，最后一根放行。"""
     from . import fetch as F
 
     old = pd.DataFrame({
@@ -199,6 +211,7 @@ def test_覆盖保护():
 
 # ======================================================================
 def main() -> int:
+    """跑全部用例并汇总。"""
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:

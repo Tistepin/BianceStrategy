@@ -56,6 +56,7 @@ _ROUTE: dict = {"probed": False, "proxy": None, "desc": ""}
 
 
 def _port_open(host: str, port: int, timeout: float = 0.4) -> bool:
+    """快速探测本机端口是否在监听（0.4 秒超时，不通就跳过，别傻等）。"""
     import socket
     s = socket.socket()
     s.settimeout(timeout)
@@ -68,6 +69,7 @@ def _port_open(host: str, port: int, timeout: float = 0.4) -> bool:
 
 
 def _px(proxy: str | None) -> dict | None:
+    """把代理地址包成 requests 需要的 proxies 字典。"""
     return {"http": proxy, "https": proxy} if proxy else None
 
 
@@ -128,6 +130,7 @@ def resolve_route(force: bool = False, verbose: bool = True) -> tuple[str | None
 
 
 def route_desc() -> str:
+    """返回本次选中的通道说明，用于日志和报告。"""
     return _ROUTE["desc"] or "未探测"
 
 
@@ -135,6 +138,7 @@ class Binance:
     """极简 REST 客户端：复用连接 + 重试 + 权重保护 + 代理。"""
 
     def __init__(self, base: str = C.FAPI, proxy: str | None = "auto", timeout: int = C.TIMEOUT):
+        """建连。proxy='auto' 时自动探测代理或直连。"""
         self.base = base.rstrip("/")
         self.timeout = timeout
         if proxy == "auto":
@@ -160,6 +164,7 @@ class Binance:
 
     # ---------------- 底层 ----------------
     def _get(self, path: str, params: dict | None = None) -> object:
+        """GET + 重试 + 限流处理。418 封禁超过 MAX_BAN_WAIT 直接放弃，绝不干等。"""
         url = self.base + path
         last_err = None
         for attempt in range(C.MAX_RETRY):
@@ -217,14 +222,17 @@ class Binance:
 
     # ---------------- 业务 ----------------
     def server_time(self) -> datetime:
+        """取币安服务器时间，用于判断网络是否真的通。"""
         ms = self._get("/fapi/v1/time")["serverTime"]
         return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
 
     def exchange_info(self) -> dict:
+        """合约元信息（含 onboardDate、status、contractType）。"""
         return self._get("/fapi/v1/exchangeInfo")
 
     def klines(self, symbol: str, interval: str, start_ms: int | None = None,
                end_ms: int | None = None, limit: int = 1500) -> list:
+        """取原始 K 线；遇到 -1121 翻译成人类可读的合约不存在。"""
         params = {"symbol": symbol, "interval": interval, "limit": limit}
         if start_ms is not None:
             params["startTime"] = int(start_ms)
@@ -261,6 +269,7 @@ class Binance:
 # 有效的永续合约清单（一次请求，判断币种是否还能交易）
 # ======================================================================
 def valid_perpetuals(client: Binance) -> set[str]:
+    """拉一次 exchangeInfo，返回当前可交易的 U 本位永续合约集合。"""
     info = client.exchange_info()
     return {
         s["symbol"] for s in info.get("symbols", [])
@@ -401,6 +410,7 @@ def _guard_overwrites(old: pd.DataFrame, new: pd.DataFrame,
 
 
 def _needs_write(path, old: pd.DataFrame | None, new: pd.DataFrame) -> bool:
+    """日线内容与本地完全一致就不重写文件，省掉每天 37 次无谓 IO。"""
     if old is None or old.empty or len(old) != len(new):
         return True
     a = old.reset_index(drop=True)
@@ -417,6 +427,7 @@ def _needs_write(path, old: pd.DataFrame | None, new: pd.DataFrame) -> bool:
 
 
 def load_daily(coin: str) -> pd.DataFrame:
+    """读本地日线；文件不存在返回空表（不抛异常）。"""
     path = C.paths_for(coin)["d1"]
     if not path.exists():
         return pd.DataFrame(columns=COLUMNS)

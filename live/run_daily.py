@@ -32,7 +32,7 @@ try:
 except Exception:
     pass
 
-from . import build, config as C, notify, report, rules_long, rules_short
+from . import build, config as C, exit_plan, notify, report, rules_long, rules_short
 from . import fetch as F
 from . import symbols as SYM
 
@@ -44,18 +44,21 @@ class Tee:
     """同时写 stdout 和日志文件。"""
 
     def __init__(self, path):
+        """打开日志文件，同时保留内存副本。"""
         self.path = path
         self.buf = []
         path.parent.mkdir(parents=True, exist_ok=True)
         self.fh = open(path, "w", encoding="utf-8")
 
     def __call__(self, msg: str = ""):
+        """同时输出到终端和日志文件。"""
         print(msg)
         self.buf.append(msg)
         self.fh.write(msg + "\n")
         self.fh.flush()
 
     def close(self):
+        """关闭日志文件句柄。"""
         self.fh.close()
 
 
@@ -65,6 +68,7 @@ class Tee:
 def process_coin(client, coin: str, now: pd.Timestamp, do_fetch: bool,
                  force_full: bool, log, write_data: bool = True,
                  use_local_1m: bool = False) -> dict:
+    """单币全流程：拉日线 → 重建 3 日线 → 判状态 → 出信号。"""
     sym = C.coin_symbol(coin)
     try:
         # ---- 1. 日线 ----
@@ -165,6 +169,15 @@ def process_coin(client, coin: str, now: pd.Timestamp, do_fetch: bool,
                 if v:
                     base["tp"] = {"period": p, "value": v, "dist": v / base["close"] - 1}
 
+            # 平仓方案：完全复刻回测的退出规则（止盈均线 + 止损条件）
+            try:
+                if base["decision"] == "SHORT":
+                    base["exit_plan"] = exit_plan.short_plan(ds.iloc[i], base["close"])
+                elif base["decision"] == "LONG":
+                    base["exit_plan"] = exit_plan.long_plan(dl.iloc[i], base["close"], df1d)
+            except Exception as e:
+                base["exit_plan_error"] = f"{type(e).__name__}: {e}"
+
         return base
 
     except Exception as e:
@@ -199,6 +212,7 @@ def _prune_logs(keep: int = None) -> None:
 # 主流程
 # ======================================================================
 def main(argv=None) -> int:
+    """解析参数、准备日志、调用 _run，并负责异常兜底（失败也发信）。"""
     ap = argparse.ArgumentParser(description="币安 3 日线信号 · 每日扫描")
     ap.add_argument("--coins", help="逗号分隔的币种，覆盖 SYMBOLS / COINS")
     ap.add_argument("--asof", help="把'现在'当成这个日期（YYYY-MM-DD 或完整时间），用于复盘；不会改写数据")
@@ -269,6 +283,7 @@ def main(argv=None) -> int:
 
 
 def _run(args, now: pd.Timestamp, is_replay: bool, t0: float, log) -> int:
+    """主流程实体（日志已就绪后执行）。"""
     log(f"=== 币安 3 日线扫描 @ {now:%Y-%m-%d %H:%M:%S} ===")
     if is_replay:
         log("[模式] 历史复盘：只算不写，不会改动 3d 数据文件")
@@ -381,8 +396,10 @@ def _run(args, now: pd.Timestamp, is_replay: bool, t0: float, log) -> int:
         log(f"  {k:<5} {p}")
 
     # ---- 推送 ----
+    # QQ/控制台用短文本；邮件额外带一份 HTML 正文（含完整结果表）
     text = report.render_qq(results, meta)
-    for s in notify.send(text, channels=args.notify):
+    email_html = report.render_email_html(results, meta)
+    for s in notify.send(text, channels=args.notify, html=email_html):
         log(f"[推送] {s}")
 
     n_err = len([r for r in results if r["status"] == "error"])

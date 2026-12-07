@@ -1,5 +1,14 @@
-﻿secrets_local.py
+# 本地密钥：邮箱授权码、机器人 token 都在这里，绝不能进 git
+secrets_local.py
+
+# Python 字节码缓存
 __pycache__/
+
+# 运行日志（每次运行一个文件，默认保留最近 60 份）
 logs/
+
+# 每日产出：csv / md / json / qq 文本
 out/
+
+# 锚点缓存（删了也能从 3d 文件重新推导）
 cache/

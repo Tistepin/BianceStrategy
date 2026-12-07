@@ -27,6 +27,7 @@ OUT_DIR = LIVE_DIR / "out"        # 每日报告：md / json / html
 LOG_DIR = LIVE_DIR / "logs"       # 运行日志
 CACHE_DIR = LIVE_DIR / "cache"    # 原始接口响应缓存（断点续抓用）
 
+
 for _d in (OUT_DIR, LOG_DIR, CACHE_DIR):
     try:
         _d.mkdir(parents=True, exist_ok=True)
@@ -40,10 +41,10 @@ for _d in (OUT_DIR, LOG_DIR, CACHE_DIR):
 #     PROXY -> 常见端口(7890/7891/7897/10809/8080/1080) -> 直连
 # 所以 Clash 换了端口也能自己找到。想强制某一条，就把 PROXY 写死。
 PROXY = os.environ.get("BS_PROXY", "http://127.0.0.1:7890")
-USE_PROXY = bool(PROXY)
+USE_PROXY = bool(PROXY)              # PROXY 留空时自动变 False（等于强制直连）
 FAPI = "https://fapi.binance.com"      # U 本位合约
-TIMEOUT = 20
-MAX_RETRY = 6
+TIMEOUT = 20                         # 单次 HTTP 请求超时（秒）
+MAX_RETRY = 6                        # 网络层/5xx 的最大重试次数
 # 被封 IP 时，如果解除时间超过这么多秒，就直接放弃本次运行（绝不干等）
 MAX_BAN_WAIT = 120
 
@@ -81,8 +82,8 @@ START_OVERRIDE: dict[str, str] = {}
 # 你的数据口径：3 日线的 time = UTC 日期 + 8 小时（北京 08:00）。
 # 因此每根 3 日线在「起始日 + 3 天」的 08:00 收盘 —— 每天 08:00 跑一次刚好接上换线。
 TZ_OFFSET_HOURS = 8
-SCHEDULE_TIME = "08:00"
-FRESH_GRACE_MINUTES = 90   # 08:00 后 90 分钟内仍算"今天这根"，用于手动补跑
+SCHEDULE_TIME = "08:00"              # 计划任务的时点（仅作说明，实际时间在系统任务里配）
+FRESH_GRACE_MINUTES = 90             # 预留：08:00 后多久内补跑仍算今天（当前未使用）
 
 # ============================================================
 # 5. 推送通道
@@ -102,6 +103,7 @@ except Exception:
 
 
 def _secret(env_name: str, default: str = "") -> str:
+    """先读环境变量（非空才算），再读 secrets_local.py，最后用默认值。"""
     v = os.environ.get(env_name)
     if v:
         return v
@@ -126,11 +128,11 @@ SMTP_TO = _secret("BS_SMTP_TO")                    # 收件人，可留空=发�
 # 6. 报告展示用参数（真实仓位参数在各策略文件里，见 rules_*.py）
 # ============================================================
 # 这两个只用于报告里算"建议仓位/风险敞口"，与回测参数保持同步即可
-LEVERAGE = 5
-POSITION_PCT = 0.33
+LEVERAGE = 5                         # 只用于报告里写「仓位建议」，不参与计算
+POSITION_PCT = 0.33                  # 同上：每笔保证金占比，仅展示
 
 # 每行报告最多展示的币种数量（超出折叠，避免 QQ 消息过长）
-MAX_ROWS_IN_MESSAGE = 12
+MAX_ROWS_IN_MESSAGE = 12             # 消息里最多列几个信号，超出折叠成「另有 N 个」
 
 # ============================================================
 # 7. 运行时杂项

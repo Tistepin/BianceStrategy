@@ -839,6 +839,26 @@ for i in range(len(df)):
     equity_curve.append({"time": t, "balance": balance})
 
 # ======================================================================
+# 未平仓持仓提示（不做强平，只如实显示"还开着"）
+# ======================================================================
+if position is not None:
+    last_row = df.iloc[-1]
+    fl = (position["entry"] - last_row["close"]) * position["qty"]
+    hold_bars = len(df) - 1 - position["entry_idx"]
+    print()
+    print("=" * 78)
+    print("【注意】回测结束时仍有持仓（未计入上面的交易明细，也没有强平）")
+    print(f"    开仓时间：{position['entry_time']}")
+    print(f"    方向/价格：空 {position['entry']:.2f}   杠杆 {LEVERAGE}x")
+    print(f"    保证金：{position['margin']:.2f} USDT   仓位价值：{position['notional']:.2f}")
+    print(f"    数量：{position['qty']:.6f}   开仓原因：{position['reason']}")
+    print(f"    最后K线：{last_row['time']}   收盘：{last_row['close']:.2f}")
+    print(f"    已持有：{hold_bars} 根 3 日线（约 {hold_bars * 3} 天）")
+    print(f"    浮动盈亏：{fl:+.2f} USDT（占保证金 {fl / position['margin'] * 100:+.1f}%）")
+    print(f"    若按最后一根收盘价平掉，期末余额约 {balance + fl:.2f}")
+    print("=" * 78)
+
+# ======================================================================
 # 导出
 # ======================================================================
 out = pd.DataFrame(trades)
@@ -854,7 +874,8 @@ if not out.empty:
     pd.set_option("display.max_colwidth", None)
 
     print(f"交易明细已导出：{OUT_PATH}")
-    print(f"交易笔数：{len(out)}")
+    print(f"已平仓交易笔数：{len(out)}"
+          + ("（另有 1 笔持仓中，见上方提示）" if position is not None else ""))
     print(f"期末余额：{balance:.2f}")
     print(f"总收益率：{(balance / INIT_BALANCE - 1) * 100:.2f}%")
     print()

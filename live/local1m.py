@@ -33,6 +33,7 @@ USECOLS = ["time", "open", "high", "low", "close", "volume"]
 # 单个文件 -> 日线
 # ======================================================================
 def _one_file_to_daily(path: Path) -> pd.DataFrame:
+    """单个 1m 文件聚合成日线（按 UTC 日界）。"""
     df = pd.read_csv(path, usecols=USECOLS)
     if df.empty:
         return pd.DataFrame(columns=COLS)
@@ -59,6 +60,7 @@ def _one_file_to_daily(path: Path) -> pd.DataFrame:
 
 
 def _collect(paths: list[Path]) -> pd.DataFrame:
+    """把多个文件的结果合并去重。"""
     parts = []
     for p in paths:
         try:
@@ -151,6 +153,7 @@ def ensure_daily(coin: str, write: bool = True, verbose: bool = True) -> pd.Data
 # CLI
 # ======================================================================
 def main(argv=None) -> int:
+    """CLI：重建某个币的日线，或只做对比不写盘。"""
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:

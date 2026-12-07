@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import smtplib
 from email.header import Header
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 from pathlib import Path
@@ -31,6 +32,7 @@ from . import config as C
 # 各通道实现
 # ======================================================================
 def _console(text: str) -> str:
+    """打到标准输出。"""
     print("\n" + "-" * 60)
     print(text)
     print("-" * 60)
@@ -38,6 +40,7 @@ def _console(text: str) -> str:
 
 
 def _file(text: str, path: Path | None = None) -> str:
+    """写入 out/ 下的文本文件。"""
     path = path or (C.OUT_DIR / "latest_qq.txt")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -45,6 +48,7 @@ def _file(text: str, path: Path | None = None) -> str:
 
 
 def _onebot(text: str) -> str:
+    """POST 到 OneBot v11 的 send_private_msg / send_group_msg。"""
     if not C.ONEBOT_TARGET:
         return "onebot: 跳过（未配置 BS_ONEBOT_TARGET）"
 
@@ -67,22 +71,49 @@ def _onebot(text: str) -> str:
         return f"onebot: 失败 {type(e).__name__}: {e}"
 
 
-def _smtp(text: str, subject: str | None = None) -> str:
+def _parse_recipients(raw: str) -> list[str]:
+    """
+    把收件人字符串拆成列表。
+
+    支持中英文逗号、分号、空白分隔，例如：
+        "a@qq.com, b@qq.com"
+        "a@qq.com；b@qq.com"
+        "a@qq.com b@qq.com"
+    """
+    import re
+    return [x for x in re.split(r"[,;，；\s]+", raw or "") if x.strip()]
+
+
+def _smtp(text: str, subject: str | None = None, html: str | None = None) -> str:
+    """
+    用 QQ 邮箱 SMTP_SSL 发信；没配凭据就跳过。收件人可多个。
+
+    传了 html 就发「多部分邮件」：纯文本兜底 + HTML 正文。
+    邮箱客户端能显示 HTML 时看表格，看不了就退回纯文本。
+    """
     if not (C.SMTP_USER and C.SMTP_AUTH):
         return "smtp: 跳过（未配置 BS_SMTP_USER / BS_SMTP_AUTH）"
 
-    to = C.SMTP_TO or C.SMTP_USER
+    # SMTP_TO 留空 = 发给自己；填了就按填的来（可多个）
+    to_list = _parse_recipients(C.SMTP_TO) or [C.SMTP_USER]
     subject = subject or "币安3日线信号"
-    msg = MIMEText(text, "plain", "utf-8")
+
+    if html:
+        msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(text, "plain", "utf-8"))       # 兜底：老客户端/纯文本模式
+        msg.attach(MIMEText(html, "html", "utf-8"))        # 主用：带表格的 HTML
+    else:
+        msg = MIMEText(text, "plain", "utf-8")
+
     msg["Subject"] = Header(subject, "utf-8")
     msg["From"] = formataddr(("币安信号机器人", C.SMTP_USER))
-    msg["To"] = to
+    msg["To"] = ", ".join(to_list)
 
     try:
         with smtplib.SMTP_SSL(C.SMTP_HOST, C.SMTP_PORT, timeout=20) as s:
             s.login(C.SMTP_USER, C.SMTP_AUTH)
-            s.sendmail(C.SMTP_USER, [to], msg.as_string())
-        return f"smtp: ok -> {to}"
+            s.sendmail(C.SMTP_USER, to_list, msg.as_string())
+        return f"smtp: ok -> {', '.join(to_list)}"
     except Exception as e:
         return f"smtp: 失败 {type(e).__name__}: {e}"
 
@@ -90,8 +121,9 @@ def _smtp(text: str, subject: str | None = None) -> str:
 # ======================================================================
 # 调度
 # ======================================================================
-def send(text: str, channels: str | None = None, subject: str | None = None) -> list[str]:
-    """按 'console+file' 这种写法逐个发，返回每个通道的结果。"""
+def send(text: str, channels: str | None = None, subject: str | None = None,
+         html: str | None = None) -> list[str]:
+    """按 'console+file' 这种写法逐个发，返回每个通道的结果。html 只给 smtp 用。"""
     channels = channels or C.NOTIFY_CHANNEL
     want = [c.strip().lower() for c in channels.replace(",", "+").split("+") if c.strip()]
     if "all" in want:
@@ -110,7 +142,7 @@ def send(text: str, channels: str | None = None, subject: str | None = None) -> 
         elif ch == "onebot":
             status.append(_onebot(text))
         elif ch == "smtp":
-            status.append(_smtp(text, subject))
+            status.append(_smtp(text, subject, html))
         else:
             status.append(f"{ch}: 未知通道，忽略")
     return status

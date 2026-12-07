@@ -18,11 +18,17 @@ from . import symbols as SYM
 OK, WARN, BAD = "✅", "⚠️ ", "❌"
 
 
+# Windows 上 pythonw（无控制台）启动子进程时，系统会给子进程新开一个
+# 控制台窗口 —— 面板每 30 秒轮询一次，就会看到窗口反复闪。加这个标志抑制。
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
 def _item(level: str, name: str, detail: str) -> tuple[str, str, str]:
+    """拼一行检查结果：(等级, 名称, 说明)。"""
     return (level, name, detail)
 
 
 def check_env() -> list:
+    """Python 版本与 numpy/pandas/requests 依赖。"""
     out = [_item(OK, "Python", sys.version.split()[0])]
     missing = []
     for mod in ("pandas", "numpy", "requests"):
@@ -35,6 +41,7 @@ def check_env() -> list:
 
 
 def check_paths() -> list:
+    """数据、输出、日志目录是否存在且可写。"""
     out = []
     for name, p in (("数据目录", C.DATA_DIR), ("输出目录", C.OUT_DIR), ("日志目录", C.LOG_DIR)):
         if not p.exists():
@@ -51,11 +58,13 @@ def check_paths() -> list:
 
 
 def check_network() -> list:
+    """代理和币安接口是否可达。"""
     ok, msg, _ = F.preflight()
     return [_item(OK if ok else BAD, "币安", msg)]
 
 
 def check_symbols() -> list:
+    """读 SYMBOLS，看清单和起线日期。"""
     coins, start_map, src = SYM.active()
     detail = f"{len(coins)} 个 → " + "、".join(coins[:10]) + ("……" if len(coins) > 10 else "")
     level = OK if len(coins) >= 3 else WARN
@@ -66,6 +75,7 @@ def check_symbols() -> list:
 
 
 def check_data(coins: list[str]) -> list:
+    """逐币看日线是否落后、3d 文件是否存在。"""
     out = []
     today = pd.Timestamp(C.now_cn()).date()
     bogus = 0
@@ -89,6 +99,7 @@ def check_data(coins: list[str]) -> list:
 
 
 def check_params() -> list:
+    """策略参数有没有和源文件漂移。"""
     import contextlib
     import io
     try:
@@ -103,10 +114,11 @@ def check_params() -> list:
 
 
 def check_task() -> list:
+    """计划任务是否注册、下次何时跑。"""
     import subprocess
     try:
         r = subprocess.run(["schtasks", "/Query", "/TN", "BianceDailySignal", "/FO", "LIST"],
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW)
         if r.returncode != 0:
             return [_item(WARN, "计划任务", "未注册（跑 live\\install_task.ps1）")]
         info = [ln.strip() for ln in r.stdout.splitlines()
@@ -117,6 +129,7 @@ def check_task() -> list:
 
 
 def main() -> int:
+    """依次跑各项检查并输出报告。"""
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:

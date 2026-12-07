@@ -111,6 +111,7 @@ def build_3d(df1d: pd.DataFrame, anchors: dict[int, date] | None = None) -> pd.D
 # 读写
 # ======================================================================
 def load_3d(coin: str) -> pd.DataFrame:
+    """读本地 3 日线；不存在返回空表。"""
     path = C.paths_for(coin)["d3"]
     if not path.exists():
         return pd.DataFrame(columns=COLS)
@@ -228,6 +229,7 @@ def _history_diff(old: pd.DataFrame, new: pd.DataFrame, tol: float = 1e-6,
 
 def _differs(old: pd.DataFrame, new: pd.DataFrame, tol: float = 1e-9) -> bool:
     # 列结构不同也算变（例如历史上被写入过额外列，需要规范化）
+    """新旧 3 日线比对：列结构/长度/时间轴/数值任一不同就算变。"""
     if list(old.columns) != list(new.columns):
         return True
     if old.empty or len(old) != len(new):
@@ -249,6 +251,7 @@ ANCHOR_CACHE = C.CACHE_DIR / "anchors.json"
 
 
 def _load_anchor_cache() -> dict:
+    """读 anchors.json（上次算出的锚点），读不到就当空。"""
     try:
         import json
         return json.loads(ANCHOR_CACHE.read_text(encoding="utf-8"))
@@ -257,6 +260,7 @@ def _load_anchor_cache() -> dict:
 
 
 def _save_anchor_cache(data: dict) -> None:
+    """写 anchors.json；失败只打印，不阻断主流程。"""
     try:
         import json
         ANCHOR_CACHE.parent.mkdir(parents=True, exist_ok=True)

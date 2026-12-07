@@ -25,7 +25,12 @@ from . import symbols as SYM
 OK, WARN, BAD = "✅", "⚠️ ", "❌"
 
 
+# Windows 上 pythonw（无控制台）启动子进程时，系统会给子进程新开一个
+# 控制台窗口 —— 面板每 30 秒轮询一次，就会看到窗口反复闪。加这个标志抑制。
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
 def _last_run() -> dict:
+    """读心跳文件。"""
     p = C.OUT_DIR / "last_run.json"
     if not p.exists():
         return {}
@@ -36,9 +41,10 @@ def _last_run() -> dict:
 
 
 def _task_info() -> dict:
+    """查计划任务的上次结果和下次时间。"""
     try:
         r = subprocess.run(["schtasks", "/Query", "/TN", "BianceDailySignal", "/FO", "LIST", "/V"],
-                           capture_output=True, text=True, timeout=15, encoding="gbk", errors="ignore")
+                           capture_output=True, text=True, timeout=15, encoding="gbk", errors="ignore", creationflags=_NO_WINDOW)
         if r.returncode != 0:
             return {}
         out = {}
@@ -56,6 +62,7 @@ def _task_info() -> dict:
 
 
 def _data_age() -> tuple[int, str]:
+    """日线截止日期和滞后天数。"""
     coins, _, _ = SYM.active()
     from .fetch import load_daily
     last = None
@@ -71,6 +78,7 @@ def _data_age() -> tuple[int, str]:
 
 
 def main() -> int:
+    """打印系统状态并给出结论（正常 / 今天没跑 / 上次失败）。"""
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:

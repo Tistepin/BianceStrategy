@@ -22,6 +22,7 @@ SHORT_SRC = C.STRATEGY_DIR / "kong" / "kong_backtest_contract8.py"
 
 
 def load3(coin: str) -> pd.DataFrame:
+    """读某个币的 3 日线。"""
     p = C.paths_for(coin)["d3"]
     if not p.exists():
         raise FileNotFoundError(f"没有 3d 文件：{p}")
@@ -31,10 +32,12 @@ def load3(coin: str) -> pd.DataFrame:
 
 
 def _quiet(*a, **k):
+    """吞掉被 exec 的原文件里的 print，避免刷屏。"""
     pass
 
 
 def original_long_signals(df3: pd.DataFrame) -> pd.Series:
+    """把原文件信号段 exec 出来，取 df['signal']。"""
     src = LONG_SRC.read_text(encoding="utf-8")
     head = src.split("# ================= 🆕 3.5 日线数据加载")[0]
     head = head.replace("df = pd.read_csv(DATA_PATH)", "df = _DF.copy()")
@@ -44,6 +47,7 @@ def original_long_signals(df3: pd.DataFrame) -> pd.Series:
 
 
 def original_short_ns(df3: pd.DataFrame) -> dict:
+    """把原文件到回测循环之前的代码 exec 出来，拿到各信号函数。"""
     src = SHORT_SRC.read_text(encoding="utf-8")
     head = src.split("# ======================================================================\n# 回测主循环")[0]
     head = head.replace("df = pd.read_csv(CSV_PATH)", "df = _DF.copy()")
@@ -53,6 +57,7 @@ def original_short_ns(df3: pd.DataFrame) -> dict:
 
 
 def check_coin(coin: str) -> bool:
+    """单币对拍：开多全量比对 + 开空形态/过滤函数比对。"""
     df3 = load3(coin)
     ok = True
     print(f"\n{coin}USDT  3日线 {len(df3)} 根")
@@ -105,6 +110,7 @@ def check_coin(coin: str) -> bool:
 
 
 def main(argv=None) -> int:
+    """批量对拍并汇总 PASS/FAIL。"""
     coins = (argv if argv is not None else sys.argv[1:]) or ["BTC", "ETH", "SOL", "AVAX"]
     res = {}
     for c in coins:
