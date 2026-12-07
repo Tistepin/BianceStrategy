@@ -55,6 +55,12 @@ SYMBOLS = {
     "XRP": "2020-01-07",  # 843 根
     "ZEC": "2020-02-06",  # 833 根
     "ZRO": "2024-06-20",  # 300 根
+    "STRK": "2024-02-21",
+    "TRUMP": "2025-01-19",
+    "WLD":"2023-07-24",
+    "HBAR":"2021-03-17",
+
+
 }
 
 BASE_DIR = r"D:\Python\BianceStrategy\re\BianceData"
