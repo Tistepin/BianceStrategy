@@ -555,6 +555,22 @@ def _run(args, now: pd.Timestamp, is_replay: bool, t0: float, log) -> int:
     if len(coins) < 3:
         log(f"[清单] ⚠️ 只扫到 {len(coins)} 个币，确认 SYMBOLS 是不是还有一大堆被注释掉了")
 
+    # ---- 收盘价定稿等待 ----
+    # 计划任务在 08:00:00 触发，而 3 日线正好在 08:00:00 收盘。
+    # 币安要过几秒才把最后一根 K 线的 close 定稿；抓太早会拿到"结算中"的价格，
+    # 和 App 显示的对不上（实测差 0.03%，如 46887.7 vs 46903.5）。
+    # 只在"联网 + 非复盘 + 刚过换线点"时等，平时手动跑不会白等。
+    if not args.no_fetch and not args.from_1m and not is_replay:
+        _settle = getattr(C, "FETCH_SETTLE_SECONDS", 0)
+        if _settle > 0:
+            _boundary = now.replace(hour=8, minute=0, second=0, microsecond=0)
+            _delta = (now - _boundary).total_seconds()
+            if 0 <= _delta < _settle:
+                _wait = _settle - _delta
+                log(f"[等待] 距 08:00 收盘点 {_delta:.0f}s，等 {_wait:.0f}s 让收盘价定稿")
+                time.sleep(_wait)
+                now = pd.Timestamp(C.now_cn())   # 等完刷新一下当前时间
+
     # ---- 自检 ----
     # 三个分支互斥，优先级：--from-1m > 联网 > --no-fetch。
     # client 先置 None：离线路径下 process_coin 不联网，也不需要它

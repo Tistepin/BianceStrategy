@@ -93,7 +93,11 @@ def _task_info() -> dict:
             k, _, v = line.partition(":")
             k, v = k.strip(), v.strip()
             # 同时匹配中英文键名：系统语言不同，schtasks 的输出会变
-            for key in ("Next Run Time", "Last Run Time", "Last Result", "Status", "下次运行时间", "上次运行时间", "上次结果", "状态"):
+            # 中文 Windows 的 schtasks 把 Status 显示成「模式」，值是「就绪」/「正在运行」/「已禁用」，
+            # 英文系统则是 Status: Ready / Running / Disabled —— 两套都要收
+            for key in ("Next Run Time", "Last Run Time", "Last Result", "Status",
+                        "Scheduled Task State", "TaskName", "Mode",
+                        "下次运行时间", "上次运行时间", "上次结果", "状态", "模式"):
                 if k == key:
                     out[key] = v
         return out
@@ -131,6 +135,79 @@ def _data_age() -> tuple[int, str]:
         return -1, "无数据"
     # date - date 得到 timedelta，.days 是整数天差（今天的数据 -> 0 天）
     return (pd.Timestamp(C.now_cn()).date() - last).days, str(last)
+
+
+
+# ======================================================================
+# 面板 / 持仓 / 日志 / 环境（状态页补充信息）
+# ======================================================================
+def _web_info() -> dict:
+    """
+    本地面板是否在跑。
+
+    两步判断：端口有没有进程在监听 + 真发一个请求看它答不答。
+    只看端口不够——进程卡死时端口照样占着，请求却超时。
+    """
+    from . import panel_ctl
+    info = {"port": panel_ctl.DEFAULT_PORT, "pids": [], "http_ok": False, "url": ""}
+    try:
+        info["pids"] = panel_ctl.listeners(info["port"])
+    except Exception:
+        info["pids"] = []
+    info["url"] = f"http://127.0.0.1:{info['port']}/"
+    if info["pids"]:
+        try:
+            import urllib.request
+            with urllib.request.urlopen(info["url"] + "api/status", timeout=3) as r:
+                info["http_ok"] = (r.status == 200)
+        except Exception:
+            info["http_ok"] = False
+    return info
+
+
+def _journal_info() -> dict:
+    """「我的单子」概况。"""
+    try:
+        from . import journal as J
+        m = (J.snapshot().get("summary") or {})
+        return {"open": m.get("open_count", 0), "closed": m.get("closed_count", 0),
+                "float": m.get("float_pnl", 0.0), "realized": m.get("closed_pnl", 0.0)}
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _logs_info() -> dict:
+    """日志份数、最新日志名、以及有没有遗留错误标记。"""
+    out = {"latest": None, "count": 0, "error_file": None}
+    try:
+        logs = sorted(C.LOG_DIR.glob("run_*.log"), key=lambda q: q.stat().st_mtime, reverse=True)
+        out["count"] = len(logs)
+        if logs:
+            out["latest"] = logs[0].name
+    except Exception:
+        pass
+    err = C.LOG_DIR / "last_error.txt"
+    if err.exists():
+        try:
+            tail = err.read_text(encoding="utf-8", errors="ignore").strip().splitlines()
+            out["error_file"] = tail[-1] if tail else "(空)"
+        except Exception:
+            out["error_file"] = "(读取失败)"
+    return out
+
+
+def _env_info() -> dict:
+    """Python 版本 / 代理 / 数据盘剩余。"""
+    import shutil
+    import sys as _sys
+    out = {"python": _sys.version.split()[0],
+           "proxy": getattr(C, "PROXY", "") or "（直连）",
+           "disk_free_gb": None}
+    try:
+        out["disk_free_gb"] = shutil.disk_usage(str(C.DATA_DIR)).free / (1024 ** 3)
+    except Exception:
+        pass
+    return out
 
 
 def main() -> int:
@@ -187,20 +264,66 @@ def main() -> int:
     else:
         print(f"  {WARN} 日线截止 {last_d}，落后 {days} 天")
 
-    # 3. 定时任务
+    # 3. 定时任务（含 Ready / Running / Disabled）
     ti = _task_info()
     print("\n【定时任务】")
     if not ti:
         print(f"  {WARN} 查不到（可能没装，或被权限挡住）")
         print("     安装：powershell -ExecutionPolicy Bypass -File live\\install_task.ps1")
     else:
-        # 逐行打印 schtasks 捡到的键值（下次运行时间/上次结果等），顺序即插入顺序
+        # 中英文都归一成英文再判断，后面显示中文
+        st_raw = (ti.get("Status") or ti.get("Mode") or ti.get("模式") or "").strip()
+        st = {"就绪": "Ready", "待命": "Ready", "正在运行": "Running", "已禁用": "Disabled"}.get(st_raw, st_raw)
+        st_cn = {"Ready": "待命（已就绪）", "Running": "正在运行", "Disabled": "已禁用"}.get(st, st or "?")
+        icon = OK if st == "Ready" else (WARN if st == "Running" else BAD)
+        print(f"  {icon} 状态：{st_cn}")
         for k, v in ti.items():
+            if k in ("Status", "Mode", "模式", "Scheduled Task State", "TaskName"):
+                continue
             print(f"     {k}: {v}")
-        # "0" = SCHED_S_TASK_SUCCESS；"267011" = 任务还没运行过（SCHED_S_TASK_HAS_NOT_RUN）。
-        # 这两个都不算失败，其余非 0 才提示 —— 直接 != "0" 会把"没跑过"误报成错误
         if ti.get("Last Result", "0") not in ("0", "267011"):
             print(f"  {BAD} 上次执行返回 {ti.get('Last Result')}（非 0 表示失败）")
+
+    # 3.1 面板
+    wi = _web_info()
+    print("\n【面板】")
+    if wi["pids"]:
+        pid = ", ".join(map(str, wi["pids"]))
+        if wi["http_ok"]:
+            print(f"  {OK} 运行中  PID {pid}  端口 {wi['port']}")
+        else:
+            print(f"  {WARN} 端口被占（PID {pid}）但请求无响应，可能卡死")
+        print(f"     {wi['url']}")
+    else:
+        print(f"  {WARN} 没在运行（端口 {wi['port']} 无监听）")
+        print("     启动：live\\面板后台.vbs   或   python -m live.web")
+
+    # 3.2 持仓
+    ji = _journal_info()
+    print("\n【我的单子】")
+    if ji.get("error"):
+        print(f"  {WARN} 读取失败：{ji['error']}")
+    elif not ji.get("open") and not ji.get("closed"):
+        print("     还没有记录（可在面板里录入）")
+    else:
+        print(f"     持仓 {ji['open']} 笔 · 已平 {ji['closed']} 笔")
+        print(f"     浮动 {ji['float']:+,.2f} · 已实现 {ji['realized']:+,.2f}")
+
+    # 3.3 日志
+    li = _logs_info()
+    print("\n【日志】")
+    print(f"     共 {li['count']} 份运行日志")
+    if li["latest"]:
+        print(f"     最新：{li['latest']}")
+    if li["error_file"]:
+        print(f"  {WARN} last_error.txt：{li['error_file'][:60]}")
+
+    # 3.4 环境
+    ei = _env_info()
+    print("\n【环境】")
+    print(f"     Python {ei['python']} · 代理 {ei['proxy']}")
+    if ei["disk_free_gb"] is not None:
+        print(f"     数据盘剩余 {ei['disk_free_gb']:.1f} GB")
 
     # 4. 产出
     print("\n【最近产出】")
@@ -231,6 +354,9 @@ def main() -> int:
         print("  结论：今天还没跑，可以手动 schtasks /Run /TN BianceDailySignal")
         # 注意这里返回 0 而不是 1：今天没跑只是提醒（可能还没到 08:00），
         # 不该让面板/监控把它当故障
+        return 0
+    if not wi["pids"]:
+        print("  结论：定时任务正常；面板没在运行（不影响 08:00 自动跑）")
         return 0
     print("  结论：正常")
     return 0

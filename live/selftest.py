@@ -296,13 +296,21 @@ def test_覆盖保护():
     new.loc[2, "close"] = 3.3      # 最后一根还在走（正常）
 
     # 返回 (过滤后的新数据, 异常清单)；异常清单每条是 (时间, 列名, 旧值, 新值)
-    filtered, bad = F._guard_overwrites(old, new)
+    filtered, bad, fixes = F._guard_overwrites(old, new)
     # 只抓到第 1 根那一处（第二根没改、第三根被 iloc[:-1] 排除）
     assert len(bad) == 1, f"应抓到 1 处异常，得到 {len(bad)}"
     assert bad[0][1] == "close", f"应报 close，得到 {bad[0][1]}"
     # 3 根新数据里剔掉异常那根 -> 剩 2 根；这里证明保护是“丢弃”而不是只告警
     assert len(filtered) == 2, f"异常那根应被剔除，剩 {len(filtered)} 根新数据"
-    return "已收盘 K 线突变会被拦下，最后一根放行"
+
+    # 再验一档：最近 3 天内的小幅修正要被采纳并记进 fixes（不再当异常拦掉）
+    new2 = old.copy()
+    new2.loc[1, "close"] = 2.2          # 第二根（近期）偏离 10% < 20% 上限
+    filtered2, bad2, fixes2 = F._guard_overwrites(old, new2)
+    assert not bad2, f"近期小幅修正不该算异常，得到 {bad2}"
+    assert len(fixes2) == 1, f"应记 1 条修正，得到 {len(fixes2)}"
+
+    return "已收盘 K 线突变会被拦下；近期小幅修正会被采纳并记录"
 
 
 # ======================================================================

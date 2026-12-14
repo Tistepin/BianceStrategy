@@ -501,11 +501,14 @@ def sync_daily(client: Binance, coin: str, force_full: bool = False,
     # 覆盖保护：已收盘的 K 线不该变，变了就保留旧值
     anomalies = []
     if old is not None and len(old):
-        new, anomalies = _guard_overwrites(old, new)
+        new, anomalies, fixes = _guard_overwrites(old, new)
         # 只打前 5 条：一个币数据错乱时可能有几十条，全打会把整屏日志淹掉。
         for t, col, ov, nv in anomalies[:5]:
             # :g 用"最短可读"的浮点格式（0.5 不会写成 0.500000）。
             print(f"  [⚠️ 覆盖保护] {sym} {t:%Y-%m-%d} {col}: 本地 {ov:g} → 接口 {nv:g}，已保留本地值")
+        # 最近几天的价格被修正（多数是上次抓早了、收盘价没定稿），记一笔方便对账
+        for t, col, ov, nv in fixes[:5]:
+            print(f"  [修正] {sym} {t:%Y-%m-%d} {col}: {ov:g} → {nv:g}（约 {(nv / ov - 1) * 100:+.3f}%）")
 
     if old is not None and len(old):
         # 旧在前、新在后，配合下面 keep="last"：同一时间戳以新数据为准，
@@ -550,59 +553,65 @@ def sync_daily(client: Binance, coin: str, force_full: bool = False,
 
 
 def _guard_overwrites(old: pd.DataFrame, new: pd.DataFrame,
-                      tol_close: float = 0.05, tol_vol: float = 10.0):
+                      tol_close: float = 0.05, tol_vol: float = 10.0,
+                      recent_days: int = 3, tol_recent: float = 0.20):
     """
-    覆盖保护：重新拿到的「已经收盘」的 K 线，如果和本地值差太多，就别覆盖。
+    覆盖保护：重新拿到的「已经收盘」的 K 线，和本地差太多就别覆盖。
 
-    为什么需要：增量会覆盖最后一两根。最后一根还在走，怎么变都正常；
-    但倒数第二根已经定了，理论上应该一模一样。如果它突然变了 5% 以上，
-    多半是接口抽风或数据错位 —— 宁可保留旧值并告警，也不要写坏历史。
+    分两档，因为两类"变化"性质完全不同：
 
-    返回 (过滤后的 new, 异常清单)
+      · 最近 recent_days 天（默认 3）：允许修正，阈值放宽到 tol_recent(20%)。
+        这区间最容易出这种事——上次抓的瞬间收盘价还没定稿、接口短暂返回缓存值，
+        几秒/几分钟后再抓就变了。不修正的话，错误的价会一直留在文件里。
+
+      · 更早的历史：阈值 5%。这里的价格理论上永远不该变，变了就是接口抽风、
+        数据错位或本地文件被改坏，宁可保留旧值并告警，也不能写坏历史。
+
+    返回 (过滤后的 new, 异常清单, 修正清单)
+        异常清单 [(time, col, 旧值, 新值)]  —— 保留旧值、需要告警的
+        修正清单 [(time, col, 旧值, 新值)]  —— 已采纳新值、值得记一笔的
     """
-    # 两个阈值量纲不同：close 用相对百分比（0.05 = 偏离 5%），
-    # volume 用倍数（10 = 新值不能超过旧值的 10 倍）。
-    # 成交量随收盘临近会持续增长，用百分比根本卡不住"半天量变全天量"这种正常变化。
-    # 任一侧为空就直接放行：没有比较基准，保护没法判断，不如让正常流程往下走。
     if old is None or old.empty or new is None or new.empty:
-        return new, []
+        return new, [], []
 
-    # 内连接：只比较"新旧都有"的时间点。suffixes 把同名列拆成 close_old / close_new。
-    # merge 保持左表（旧表）的顺序，而旧表是升序的，所以结果最后一行就是最新那根。
+    # 内连接：只比"新旧都有"的时间点；suffixes 把同名列拆成 close_old / close_new
     m = old.merge(new, on="time", suffixes=("_old", "_new"))
-    # 只有一根重叠时，它就是重叠区里最新的那根（按"最新一根允许变"处理），
-    # iloc[:-1] 会是空表；直接返回，省掉无意义的循环。
     if len(m) <= 1:
-        return new, []
+        # 只有一根重叠 = 就是还在走的那根，本来就会变，不用判
+        return new, [], []
 
-    m = m.iloc[:-1]          # 最后一根允许变（它在走）
-    # iloc[:-1] = 排除最后一行，不是"取最后一根"。被去掉的这根是最新一根
-    #（通常就是还在走的当天），它的 close/volume 每分钟都在变，拿它判"数据错位"会天天误报。
-    bad = []
-    # 逐行比：重叠天数最多几十行，iterrows 比构造向量化条件更直白；
-    # float() 顺手把 numpy 标量转成 Python float，NaN 参与比较只会得到 False，不会抛。
+    # 最后一根是最新（可能还在走），不参与"数据错位"判断
+    m = m.iloc[:-1]
+
+    # 最近 N 天的分界线：晚于这个时间点的行走宽松档
+    try:
+        cutoff = pd.Timestamp(m["time"].max()) - pd.Timedelta(days=recent_days)
+    except Exception:
+        cutoff = None
+
+    bad, fixed = [], []
     for _, r in m.iterrows():
+        is_recent = cutoff is not None and pd.Timestamp(r["time"]) >= cutoff
+        limit = tol_recent if is_recent else tol_close
+
         co, cn = float(r["close_old"]), float(r["close_new"])
-        # 用相对偏离而不是绝对差：币价从 1e-4 到 1e5 都有，绝对阈值没法统一。
-        # co > 0 既防除零，也顺手跳过价格为 0 的脏行。
-        if co > 0 and abs(cn / co - 1) > tol_close:
+        if co > 0 and abs(cn / co - 1) > limit:
             bad.append((r["time"], "close", co, cn))
-            # 一行只报第一个问题（价格优先），避免同一根 K 线刷两条告警。
             continue
+        # 收盘价有变化但没超限：记一笔"修正"，方便事后核对
+        if co > 0 and abs(cn / co - 1) > 1e-9:
+            fixed.append((r["time"], "close", co, cn))
+
         vo, vn = float(r["volume_old"]), float(r["volume_new"])
-        # volume 只拦"放大"方向：新值是旧值 10 倍以上才可疑（例如把累计量当单根量）。
-        # 变小不拦——旧文件可能是盘中写的半截量，新值更完整，属于正常修正。
+        # 成交量只拦"放大"方向：新值超过旧值 10 倍才可疑（比如把累计量当单根量）
         if vo > 0 and vn / vo > tol_vol:
             bad.append((r["time"], "volume", vo, vn))
 
     if not bad:
-        return new, []
+        return new, [], fixed
 
-    # set 去重：同一时间点可能同时命中 close 和 volume；
-    # ~ 是布尔取反，isin 为 True 的是"异常行"，取反后选出的正是要保留的正常行。
     drop = {t for t, *_ in bad}
-    # 重新编号，保证返回的索引连续（sync_daily 后面还要 concat）。
-    return new[~new["time"].isin(drop)].reset_index(drop=True), bad
+    return new[~new["time"].isin(drop)].reset_index(drop=True), bad, fixed
 
 
 def _needs_write(path, old: pd.DataFrame | None, new: pd.DataFrame) -> bool:
