@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-开空判定 —— 逐条复刻 kong/kong_backtest_contract8.py。
+开空判定 —— 逐条复刻 kong/kong_backtest_contract11.py。
+（信号部分与 v8 逐字相同；v11 新增的「日线 MA 止损层」在 exit_plan.py）
 
 原文件的结构是两段：
     ① 收盘时判信号  signal_short(i)                  -> 第 105~381 行

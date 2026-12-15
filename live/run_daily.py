@@ -261,7 +261,7 @@ def process_coin(client, coin: str, now: pd.Timestamp, do_fetch: bool,
             # 所以把异常降级成 base["exit_plan_error"] 字段
             try:
                 if base["decision"] == "SHORT":
-                    base["exit_plan"] = exit_plan.short_plan(ds.iloc[i], base["close"])
+                    base["exit_plan"] = exit_plan.short_plan(ds.iloc[i], base["close"], df1d)
                 elif base["decision"] == "LONG":
                     base["exit_plan"] = exit_plan.long_plan(dl.iloc[i], base["close"], df1d)
             except Exception as e:
@@ -383,12 +383,11 @@ def _review_positions(asof: pd.Timestamp | None = None,
                     # 截断后索引断档，重排成 0..n-1，和其余地方读 CSV 后的处理保持一致
                     d3 = d3[done].reset_index(drop=True)
 
-            df1d = None
+            # v11：空单也有日线 MA 止损层了，所以多空两边都要读日线；
+            # 文件不在就给 None，由 exit_plan 内部决定怎么退化
+            p1 = C.paths_for(base)["d1"]
+            df1d = pd.read_csv(p1) if p1.exists() else None
             if t["side"] == "LONG":
-                # 多单的止损/平仓规则要用日线（日线均线、日线低点等），所以额外读 1d；
-                # 文件不在就给 None，由 exit_plan 内部决定怎么退化
-                p1 = C.paths_for(base)["d1"]
-                df1d = pd.read_csv(p1) if p1.exists() else None
                 # iloc[-1] = 位置上的最后一行，即"最新一根"3 日线，用来算现在的平仓条件
                 row = rules_long.prepare(d3).iloc[-1]
             else:

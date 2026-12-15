@@ -29,7 +29,7 @@ from . import config as C, rules_long, rules_short
 
 # 两个“原规则”源文件，和 sync_params 用的是同一对（路径来自 config.STRATEGY_DIR）
 LONG_SRC = C.STRATEGY_DIR / "backtest_contract7_mtf_v11.py"
-SHORT_SRC = C.STRATEGY_DIR / "kong" / "kong_backtest_contract8.py"
+SHORT_SRC = C.STRATEGY_DIR / "kong" / "kong_backtest_contract11.py"
 
 
 def load3(coin: str) -> pd.DataFrame:
@@ -44,6 +44,16 @@ def load3(coin: str) -> pd.DataFrame:
     df["time"] = pd.to_datetime(df["time"])
     # sort_values 保证按时间升序；reset_index(drop=True) 把索引压回 0..n-1 ——
     # 后面大量用 iloc[i] / 下标 i 直接对位，索引不连续就会错位
+    return df.sort_values("time").reset_index(drop=True)
+
+
+def load1(coin: str):
+    """读某个币的 1 日线（v11 的日线 MA 止损层要用）。"""
+    p = C.paths_for(coin)["d1"]
+    if not p.exists():
+        raise FileNotFoundError(f"没有 1d 文件：{p}")
+    df = pd.read_csv(p)
+    df["time"] = pd.to_datetime(df["time"])
     return df.sort_values("time").reset_index(drop=True)
 
 
@@ -72,15 +82,22 @@ def original_long_signals(df3: pd.DataFrame) -> pd.Series:
     return ns["df"]["signal"]
 
 
-def original_short_ns(df3: pd.DataFrame) -> dict:
-    """把原文件到回测循环之前的代码 exec 出来，拿到各信号函数。"""
+def original_short_ns(df3: pd.DataFrame, df1d: pd.DataFrame | None = None) -> dict:
+    """把原文件到回测循环之前的代码 exec 出来，拿到各信号函数。
+
+    v11 的头部会读一份日线 CSV（日线 MA 止损层要用），这里同样替换成内存表。
+    """
     src = SHORT_SRC.read_text(encoding="utf-8")
     # 切点是两行：一行分节线 + 一行"回测主循环"标题（中间带 \n，必须原样匹配）。
     # 空头源文件的信号函数全都定义在主循环之前，所以取前半段就够
     head = src.split("# ======================================================================\n# 回测主循环")[0]
     # 同样把读 CSV 换成内存表；空头源文件里变量叫 CSV_PATH 而不是 DATA_PATH
     head = head.replace("df = pd.read_csv(CSV_PATH)", "df = _DF.copy()")
-    ns = {"_DF": df3.copy(), "print": _quiet}
+    # v11 新增的日线读取（DAILY_MA 止损层用）也换成内存表
+    head = head.replace("daily = pd.read_csv(DAILY_CSV_PATH)", "daily = _D1.copy()")
+    # v11 头部用 __file__ 推 OUT_PATH，exec 命名空间里也要有
+    ns = {"_DF": df3.copy(), "_D1": df1d.copy() if df1d is not None else pd.DataFrame(),
+          "__file__": str(SHORT_SRC), "print": _quiet}
     exec(compile(head, str(SHORT_SRC), "exec"), ns)
     # 这里返回整个命名空间：调用方要的是里面那几个函数
     # （signal_short / pass_prev_kline_filter / pass_ma180_filters ...）
@@ -111,7 +128,7 @@ def check_coin(coin: str) -> bool:
 
     # ---------- 开空 ----------
     # 空头侧比对两层：基础信号 basis()，以及开仓后那 4 道过滤函数
-    ns = original_short_ns(df3)
+    ns = original_short_ns(df3, load1(coin))
     ds = rules_short.prepare(df3)
     diff_b = []
     diff_f = {"prev": [], "ma180": [], "tp": [], "near": []}

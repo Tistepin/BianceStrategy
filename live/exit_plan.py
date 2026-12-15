@@ -3,7 +3,7 @@
 平仓方案：把回测里的退出规则算成一份「拿到就能照着做」的计划。
 
 数据来源，一个字都不加：
-    空头  kong\\kong_backtest_contract8.py      第 505~537、540~570、791~831 行
+    空头  kong\\kong_backtest_contract11.py     第 77~185 行（v11 = v8 + 日线 MA 止损层）
     多头  backtest_contract7_mtf_v11.py         第 316~423、479~498 行
 
 两边的规则不一样，所以分两个函数，不要混用。
@@ -16,6 +16,7 @@
 """
 
 import numpy as np
+import pandas as pd
 
 from . import params_long as PL
 from . import params_short as PS
@@ -72,9 +73,67 @@ def _px(x: float | None) -> str:
 
 
 # ======================================================================
-# 空单（kong_backtest_contract8.py）
+# 空单（kong_backtest_contract11.py）
 # ======================================================================
-def short_plan(row, entry: float) -> dict:
+
+# ======================================================================
+# 空单 · 日线 MA99/120/180/365 止损层（kong_backtest_contract11.py 新增）
+#   v11 在 v8 的 3 日线规则之外，多了一层「日线长均线」止损：
+#     把每天开盘价上下两侧的日线 MA99/120/180/365 各取最近一条
+#     上方最近 = 止损线（价格涨到这里就买回平空）
+#   DAILY_MA_MODE:
+#     "close"    收盘版 —— 日线收盘站上止损线 → 下一根日线开盘平
+#     "intraday" 盘中版 —— 当日 high 触及止损线 → 按止损线价平
+#   DAILY_MA_SOURCE 由 mode 决定：close 用当根日线 MA，intraday 用上一根日线 MA。
+# ======================================================================
+def _short_daily_frame(df1d):
+    """日线表补 dma{p} 列（口径同 kong_backtest_contract11.py:206-207）。"""
+    d = df1d.copy()
+    d["time"] = pd.to_datetime(d["time"])
+    d = d.sort_values("time").drop_duplicates("time").reset_index(drop=True)
+    close = pd.to_numeric(d["close"], errors="coerce")
+    for p in PS.DAILY_MA_PERIODS:
+        d[f"dma{p}"] = close.rolling(p).mean()
+    return d
+
+
+def _short_daily_ma_values(d, g):
+    """v11 的 _daily_ma_values(): close 模式用当根日线 MA；intraday 用上一根（已知、无前视）。"""
+    if PS.DAILY_MA_MODE == "intraday":
+        if g <= 0:
+            return {}
+        src = d.iloc[g - 1]
+    else:
+        src = d.iloc[g]
+    out = {}
+    for p in PS.DAILY_MA_PERIODS:
+        v = src.get(f"dma{p}")
+        if not _na(v):
+            out[p] = float(v)
+    return out
+
+
+def _short_daily_lines(d, g):
+    """v11 check_daily_ma_tp_sl() 的划线部分：以该日开盘价分两侧，各取最近一条。
+
+    返回 {"open", "stop": {"price","period"}|None, "tp": {...}|None}；
+    该侧没有均线时该侧为 None（回测里那一侧当天不触发）。
+    """
+    vals = _short_daily_ma_values(d, g)
+    if not vals:
+        return None
+    o = float(d.iloc[g]["open"])
+    above = sorted((v, p) for p, v in vals.items() if v > o)          # 升序：取最低的上方均线
+    below = sorted(((v, p) for p, v in vals.items() if v < o), reverse=True)  # 取最高的下方均线
+    return {
+        "open": o,
+        "stop": {"price": above[0][0], "period": above[0][1]} if above else None,
+        "tp": {"price": below[0][0], "period": below[0][1]} if below else None,
+    }
+
+
+
+def short_plan(row, entry: float, df1d=None) -> dict:
     """
     空单平仓方案。
 
@@ -165,6 +224,26 @@ def short_plan(row, entry: float) -> dict:
         "when": "收盘确认，下一根开盘平",
     })
 
+    # ---------- v11 日线 MA99/120/180/365 止损层（优先级最高，插到 stops 最前） ----------
+    # 回测里这层在「步骤 2.5」执行，早于 3 日线的盘中止盈/收盘规则：
+    # 它一旦触发，本根 3 日线后面的规则都不再执行。
+    if PS.DAILY_MA_ENABLED and PS.DAILY_MA_SL_ENABLED and df1d is not None and len(df1d):
+        try:
+            _dd = _short_daily_frame(df1d)
+            _ln = _short_daily_lines(_dd, len(_dd) - 1)
+        except Exception:
+            _ln = None
+        if _ln and _ln.get("stop"):
+            _s = _ln["stop"]
+            _close_mode = PS.DAILY_MA_MODE == "close"
+            stops.insert(0, {
+                "rule": (f"日线收盘站上 MA{_s['period']}" if _close_mode
+                         else f"日线 high 触及 MA{_s['period']}"),
+                "price": float(_s["price"]),
+                "when": ("日线收盘确认，下一根日线开盘平" if _close_mode
+                         else "日线 high 触及即平"),
+            })
+
     # tp_rule 是「口径说明」，会原样印在报告里：
     # 让人一眼知道止盈到底按哪个价成交（均线价 / low / 下一根开盘价）
     return {
@@ -175,7 +254,7 @@ def short_plan(row, entry: float) -> dict:
         "tp_rule": (f"均线盘中止盈：开仓价距均线 > {PS.MA_TP_ENABLE_MIN_DIST:.0%} 才启用；"
                     f"盘中 low 触及即按均线价平，low 在 {PS.MA_TP_LOW_DIST:.0%} 内按 low 平；"
                     f"收盘距均线 ≤ {PS.MA_TP_DIST:.0%} 则下一根开盘平"),
-        "source": "kong_backtest_contract8.py",
+        "source": "kong_backtest_contract11.py",
     }
 
 
@@ -246,6 +325,52 @@ def long_plan(row, entry: float, df1d) -> dict:
 # ======================================================================
 # 已有持仓的平仓复查
 # ======================================================================
+
+def _short_daily_checks(row, dd):
+    """v11 日线 MA99/120/180/365 止损层：检查当前 3 日线窗口内（到最新一根）有没有触发。
+
+    返回 (hits, watching)。
+    """
+    hits, watching = [], []
+    t = row.get("time")
+    if t is None:
+        return hits, watching
+    start = pd.Timestamp(t)
+    gs = [g for g in range(len(dd)) if dd["time"].iloc[g] >= start]
+    if not gs:
+        return hits, watching
+
+    for g in gs:
+        drow = dd.iloc[g]
+        ln = _short_daily_lines(dd, g)
+        if not ln:
+            continue
+        d_h = float(drow["high"]); d_l = float(drow["low"]); d_c = float(drow["close"])
+        st, tp = ln.get("stop"), ln.get("tp")
+        if PS.DAILY_MA_MODE == "intraday":
+            sl_hit = bool(PS.DAILY_MA_SL_ENABLED and st and d_h >= st["price"])
+            tp_hit = bool(PS.DAILY_MA_TP_ENABLED and tp and d_l <= tp["price"])
+        else:
+            sl_hit = bool(PS.DAILY_MA_SL_ENABLED and st and d_c > st["price"])
+            tp_hit = bool(PS.DAILY_MA_TP_ENABLED and tp and d_c < tp["price"])
+        if sl_hit and tp_hit:
+            tp_hit = False          # 同日双触：止损优先（v11 保守口径）
+        if sl_hit:
+            hits.append(f"日线MA{st['period']} 止损（{_px(st['price'])}）→ 日线层已触发")
+            return hits, watching
+        if tp_hit:
+            hits.append(f"日线MA{tp['period']} 止盈（{_px(tp['price'])}）→ 日线层已触发")
+            return hits, watching
+
+    # 没触发：把最新一根的止损线列为观察
+    ln = _short_daily_lines(dd, gs[-1])
+    if ln and ln.get("stop") and PS.DAILY_MA_SL_ENABLED:
+        st = ln["stop"]
+        watching.append(f"日线止损线 MA{st['period']} {_px(st['price'])}")
+    return hits, watching
+
+
+
 def review_position(trade: dict, row, df1d=None) -> dict:
     """
     复查一笔已有持仓：按当前这根 3 日线，回测规则会不会平？
@@ -266,7 +391,7 @@ def review_position(trade: dict, row, df1d=None) -> dict:
     entry = float(trade["entry"])
     side = trade["side"]
     # 方案按方向二选一；side 不做校验，非 "SHORT" 一律当多单处理
-    plan = short_plan(row, entry) if side == "SHORT" else long_plan(row, entry, df1d)
+    plan = short_plan(row, entry, df1d) if side == "SHORT" else long_plan(row, entry, df1d)
 
     def _g(p):
         """取均线：小写 ma{p} 优先、大写 MA{p} 兜底，逻辑同 short_plan 里的 _get。"""
@@ -316,6 +441,16 @@ def review_position(trade: dict, row, df1d=None) -> dict:
         if not _na(ma[99]):
             # 形态型止损（长下影+贴 MA99）没有固定价位，只提示、不参与触发判断
             watching.append(f"长下影 + 贴近 MA99({_px(ma[99])}) 也会止损")
+
+        # ---------- v11：日线 MA99/120/180/365 止损层（优先级最高）----------
+        if PS.DAILY_MA_ENABLED and df1d is not None and not df1d.empty:
+            try:
+                _dd = _short_daily_frame(df1d)
+                _h, _w = _short_daily_checks(row, _dd)
+                hits.extend(_h)
+                watching.extend(_w)
+            except Exception:
+                pass   # 日线缺失/格式不对，不影响原有 3 日线复查
 
     else:  # LONG
         for t in plan["tp"]:

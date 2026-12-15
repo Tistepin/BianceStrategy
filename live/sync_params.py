@@ -29,7 +29,7 @@ from . import config as C
 
 # 两个策略源文件（真身）。路径来自 config.STRATEGY_DIR，可用 BS_STRATEGY 覆盖
 LONG_SRC = C.STRATEGY_DIR / "backtest_contract7_mtf_v11.py"
-SHORT_SRC = C.STRATEGY_DIR / "kong" / "kong_backtest_contract8.py"
+SHORT_SRC = C.STRATEGY_DIR / "kong" / "kong_backtest_contract11.py"
 
 # 顶层赋值：行首没有缩进，名字全大写
 # 这个正则只用来说明规则；extract() 里另有一个不带注释部分的版本，

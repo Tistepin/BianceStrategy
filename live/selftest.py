@@ -314,6 +314,47 @@ def test_覆盖保护():
 
 
 # ======================================================================
+# v11：空单日线 MA99/120/180/365 止损层
+# ======================================================================
+@case
+def test_日线MA划线():
+    """v11 日线 MA 层：止损=开盘价上方最近(最低)那条，止盈=下方最近(最高)那条。"""
+    from . import exit_plan as EP
+    d = pd.DataFrame({
+        "time": pd.to_datetime(["2024-01-01 08:00", "2024-01-02 08:00"]),
+        "open": [25.0, 25.0], "high": [26.0, 26.0], "low": [24.0, 24.0], "close": [24.5, 24.5],
+        "dma99": [10.0, 10.0], "dma120": [20.0, 20.0],
+        "dma180": [30.0, 30.0], "dma365": [40.0, 40.0],
+    })
+    ln = EP._short_daily_lines(d, 1)
+    assert ln["stop"] == {"price": 30.0, "period": 180}, ln["stop"]
+    assert ln["tp"] == {"price": 20.0, "period": 120}, ln["tp"]
+    return "止损/止盈各取开盘价两侧最近的一条"
+
+
+@case
+def test_空单日线止损层():
+    """short_plan 把 v11 的日线 MA 止损放在 stops[0]（优先级最高）；不传 df1d 退回 v8 原规则。"""
+    from . import exit_plan as EP
+    n = 420
+    t = pd.date_range("2023-01-01", periods=n, freq="D") + pd.Timedelta(hours=C.TZ_OFFSET_HOURS)
+    close = [200.0 - i * 0.1 for i in range(n)]
+    d1 = pd.DataFrame({"time": t,
+                       "open": [c + 0.05 for c in close],
+                       "high": [c + 1.0 for c in close],
+                       "low": [c - 1.0 for c in close],
+                       "close": close, "volume": [1.0] * n})
+    row = pd.Series({"ma10": 165.0, "ma21": 166.0, "ma99": 170.0,
+                     "ma120": 172.0, "ma180": 175.0, "ma365": 178.0})
+    plan = EP.short_plan(row, 160.0, d1)
+    assert plan["stops"][0]["rule"].startswith("日线"), plan["stops"][0]
+    assert plan["source"] == "kong_backtest_contract11.py", plan["source"]
+    plan0 = EP.short_plan(row, 160.0)          # 不传 df1d：退化成 v8 原规则
+    assert plan0["stops"][0]["rule"].startswith("阳线"), plan0["stops"][0]
+    return "日线 MA 止损置顶；不传 df1d 退回 v8 规则"
+
+
+# ======================================================================
 def main() -> int:
     """跑全部用例并汇总。"""
     # Windows 控制台默认 GBK，下面的 ✅/❌ 和中文会编码失败；
