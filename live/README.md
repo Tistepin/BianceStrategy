@@ -25,7 +25,7 @@ python -m live.selftest    # 离线自检：9 项，不联网不写数据
   ├─ 按你 1mGroupBy3Day3.py 的锚点口径合成 3 日线
   ├─ 只对「今天 08:00 刚收完一根 3 日线」的币做判定
   │     开多：backtest_contract7_mtf_v11.py 的信号段
-  │     开空：kong/kong_backtest_contract8.py 的信号段 + 4 道过滤
+  │     开空：kong/kong_backtest_contract11.py 的信号段 + 4 道过滤
   ├─ 出 4 份产出（csv / md / json / qq 文本）
   └─ 推送（默认控制台+落盘，配好就能真推 QQ）
 ```
@@ -42,7 +42,7 @@ python -m live.selftest    # 离线自检：9 项，不联网不写数据
 | parity_check.py | 规则一致性验收（对比原策略文件） |
 | `params_long.py` / `params_short.py` | **自动生成**，别手改 |
 | `rules_long.py` | 开多判定（来自 `backtest_contract7_mtf_v11.py`） |
-| `rules_short.py` | 开空判定（来自 `kong/kong_backtest_contract8.py`） |
+| `rules_short.py` | 开空判定（来自 `kong/kong_backtest_contract11.py`） |
 | `report.py` | 控制台 / Markdown / CSV / QQ 文本渲染 |
 | `notify.py` | 推送通道（console / file / onebot / smtp） |
 | `run_daily.py` | 主流程 |
@@ -96,28 +96,24 @@ volume 有 11 根差 0.01% 以内（你 1m 聚合的浮点累加差），2 根�
 
 
 
-### 币种清单：直接读你的 SYMBOLS
+### 币种清单：在 `config.SYMBOLS` 里
 
-不让你抄第二遍。系统每次运行都去解析
-`GetCoinKLineData/1mGroupBy3Day3.py` 顶部的 `SYMBOLS`：
+清单（41 个币 + 起线日期）直接写在 `live/config.py` 的 `SYMBOLS` 字典里，
+**不再读外部脚本**（以前读 `GetCoinKLineData/1mGroupBy3Day3.py`）。
 
-| 你的写法 | 系统的理解 |
+| 写法 | 系统的理解 |
 |---|---|
 | `"AVAX": "2020-09-24",` | 扫 AVAX，3 日线从 2020-09-24 起线 |
-| `"SOL": "2020-09-24",` | 扫 SOL，从 2020-09-24 起线 |
 | `"BCH": None,` | 扫 BCH，按年锚点（每年 1/1） |
-| `# "XRP": "2020-09-24",` | **忽略**，不扫 |
 
-所以想加币、改起线日期，**改你自己的脚本就行**，不用告诉我。
-解析走 AST，注释天然被忽略，不会把注释里的币扫进来。
-
-查看当前读到了什么：
+加币 / 改起线日期：直接改 `config.py` 的 `SYMBOLS`。
 
 ```
-python -m live.symbols
+python -m live.symbols            # 看当前清单
+python -m live.symbols --export   # 扫数据目录，生成一份可粘回 config.py 的块
 ```
 
-`SYMBOLS` 读不到或为空时，自动退回 `config.COINS` 全量清单，不会让当天任务停摆。
+`COINS` 是 `SYMBOLS` 的键派生出来的，不再是一份独立的 37 币兜底清单。
 
 ### 起线日期（锚点）从哪来？
 
@@ -244,7 +240,7 @@ powershell -ExecutionPolicy Bypass -File live\install_task.ps1 -Uninstall
 2. **不管持仓**。现在只回答"该不该开"，不跟踪你已经开的仓（止损/止盈提醒）。
    要做的话需要你告诉系统当前持仓，或者接币安账户只读 API。
 3. **日线滞后**会报警但不会自动重试整轮；看到「日线滞后」提示，过几分钟重跑即可。
-4. 币种清单目前是占位（37 个可交易的币），换成你的清单改 `config.py` 的 `COINS`。`SHIB`/`IDO` 在币安 U 本位没有永续合约（返回 -1121），已剔除，SHIB 用 `1000SHIB`。
+4. 币种清单就是 `config.SYMBOLS`（41 个，含起线日期）。`SHIB`/`IDO` 在币安 U 本位没有永续合约（返回 -1121），已剔除，SHIB 用 `1000SHIB`。
 
 ---
 

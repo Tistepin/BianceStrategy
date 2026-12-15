@@ -24,7 +24,9 @@ from pathlib import Path
 # ============================================================
 # 允许用环境变量 BS_ROOT 覆盖（方便在别的机器/沙盒里试跑）
 # 用 r"..." 原始字符串：Windows 路径里的 \ 不会被当成转义符
-ROOT = Path(os.environ.get("BS_ROOT", r"D:\Python\BianceStrategy"))
+# ROOT 默认 = 本文件的上上级（live\config.py → 项目根），拷到别的盘/别的电脑
+# 不用改代码就能跑。想强制指定：设环境变量 BS_ROOT。
+ROOT = Path(os.environ.get("BS_ROOT", str(Path(__file__).resolve().parent.parent)))
 # 策略源文件所在目录（参数同步、规则出处）。默认与 ROOT 相同，沙盒试跑时可单独指向真身
 STRATEGY_DIR = Path(os.environ.get("BS_STRATEGY", r"D:\Python\BianceStrategy"))
 # 数据目录可单独指向（只读挂载真实数据、输出写别处时用）
@@ -53,7 +55,6 @@ for _d in (OUT_DIR, LOG_DIR, CACHE_DIR):
 #     PROXY -> 常见端口(7890/7891/7897/10809/8080/1080) -> 直连
 # 所以 Clash 换了端口也能自己找到。想强制某一条，就把 PROXY 写死。
 PROXY = os.environ.get("BS_PROXY", "http://127.0.0.1:7890")
-USE_PROXY = bool(PROXY)              # PROXY 留空时自动变 False（等于强制直连）
 # 注意 bool("") 才是 False：环境变量设成空串 = 关闭代理，而不是用默认值
 FAPI = "https://fapi.binance.com"      # U 本位合约
 TIMEOUT = 20                         # 单次 HTTP 请求超时（秒）
@@ -63,35 +64,69 @@ MAX_RETRY = 6                        # 网络层/5xx 的最大重试次数
 MAX_BAN_WAIT = 120
 
 # ============================================================
-# 3. 币种清单
+# 3. 币种清单（唯一来源）
 # ============================================================
-# 唯一真相：你脚本顶部的 SYMBOLS 字典（取消注释哪行就算哪个币）。
-# 想增删币种、改起线日期 —— 直接改那个文件，本系统每次运行都会重新读。
-# 优先级：BS_SYMBOLS_FILE 环境变量 > 默认的 GetCoinKLineData/1mGroupBy3Day3.py
-SYMBOLS_FILE = os.environ.get(
-    "BS_SYMBOLS_FILE",
-    str(ROOT / "GetCoinKLineData" / "1mGroupBy3Day3.py"),
-)
+# 格式：{币名: 起线日期 或 None}
+#   · "YYYY-MM-DD" -> 该币 3 日线从这天起线（分组锚点）
+#   · None         -> 不设起线日，用按年锚点（每年 1 月 1 日）
+#
+# 以前这份清单是从 GetCoinKLineData\1mGroupBy3Day3.py 的 SYMBOLS 里读的；
+# 现在直接放在这里 —— live/ 不再依赖外部文件，拷整个项目就能跑。
+# 要增删币种 / 改起线日期 → 直接改下面这个字典。
+#   python -m live.symbols          查看当前生效清单
+#   python -m live.symbols --export 扫数据目录生成一份可粘回来的块
+SYMBOLS: dict[str, str | None] = {
+    "BTC": "2019-09-10",
+    "AVAX": "2020-09-24",
+    "1000PEPE": "2023-05-07",
+    "1000SHIB": "2021-05-10",
+    "AAVE": "2020-10-18",
+    "ADA": "2020-01-31",
+    "ARB": "2023-03-23",
+    "BCH": "2019-12-21",
+    "BNB": "2020-02-12",
+    "CRV": "2020-09-03",
+    "DOGE": "2020-07-11",
+    "DOT": "2020-08-22",
+    "DYDX": "2021-09-10",
+    "ENA": "2024-04-03",
+    "ETH": "2019-11-27",
+    "EVAA": "2025-10-04",
+    "FIL": "2020-10-18",
+    "HYPE": "2025-05-31",
+    "INJ": "2022-08-17",
+    "LINK": "2020-01-19",
+    "LTC": "2020-01-10",
+    "NEAR": "2020-10-15",
+    "PUMP": "2025-07-12",
+    "QNT": "2022-10-22",
+    "RUNE": "2020-09-06",
+    "SAND": "2021-01-25",
+    "SOL": "2020-09-15",
+    "SUI": "2023-05-04",
+    "TAO": "2024-04-12",
+    "TIA": "2023-10-31",
+    "TRX": "2020-01-16",
+    "UNI": "2020-09-18",
+    "XLM": "2020-01-22",
+    "XMR": "2020-02-03",
+    "XRP": "2020-01-07",
+    "ZEC": "2020-02-06",
+    "ZRO": "2024-06-20",
+    "STRK": "2024-02-21",
+    "TRUMP": "2025-01-19",
+    "WLD": "2023-07-24",
+    "HBAR": "2021-03-17",
+}
 
-# 只有在 SYMBOLS 读不到 / 为空时，才用下面这份兜底清单
-# 顺序就是扫描顺序（报告里也按它排），不含 USDT 后缀
-COINS = [
-    "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "LINK", "AVAX", "SUI",
-    "TRX", "ZEC", "HYPE", "XLM", "UNI", "NEAR", "BCH", "DOT", "TAO", "ENA",
-    "1000SHIB", "PUMP", "QNT", "AAVE", "1000PEPE", "EVAA", "CRV", "DYDX",
-    "XMR", "FIL", "ARB", "LTC", "INJ", "TIA", "ZRO", "RUNE", "SAND",
-]
-# 注：SHIB / IDO 在币安 U 本位没有对应永续合约（返回 -1121 Invalid symbol），已剔除。
-#     SHIB 用 1000SHIB 代替。
+# 兼容旧代码：COINS 就是 SYMBOLS 的键（派生，不再是独立的一份清单）
+COINS: list[str] = list(SYMBOLS.keys())
 
 # 首日无 3 日线上下文时，至少要有这么多根 3 日线才评估（MA365 需要 365 根才非空）
-# 这是“别在数据太短的币上下结论”的硬下限；均线本身为 NaN 时由规则层返回
-# “缺少 xx 列”的 blocked 提示，不会拿 NaN 去比大小
 MIN_BARS_3D = 30
 
 # ---- 起线日期（锚点）人工补钉 ----
-# 一般不用填：SYMBOLS 里的日期已经是最优先的来源，其余从旧 3d 文件反推，
-# 并缓存到 live/cache/anchors.json。只有想临时压过 SYMBOLS 时才写这里。
+# 优先级高于 SYMBOLS；一般不用填，只有想临时压过 SYMBOLS 时才写这里
 # 类型标注是 dict[str, str]：值要写 "YYYY-MM-DD" 字符串，不是 date 对象
 START_OVERRIDE: dict[str, str] = {}
 
@@ -107,8 +142,6 @@ START_OVERRIDE: dict[str, str] = {}
 FETCH_SETTLE_SECONDS = 90
 
 TZ_OFFSET_HOURS = 8
-SCHEDULE_TIME = "08:00"              # 计划任务的时点（仅作说明，实际时间在系统任务里配）
-FRESH_GRACE_MINUTES = 90             # 预留：08:00 后多久内补跑仍算今天（当前未使用）
 
 # ============================================================
 # 5. 推送通道
