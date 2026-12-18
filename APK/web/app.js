@@ -18,8 +18,9 @@
   'use strict';
 
   const C = window.BianceCore;
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.4.0';   // 1.4.0：账本浮动盈亏盘中价优先，无盘中价退回最新已收盘日线收盘价
   const SNAP_FILE = 'last_scan.json';
+  const JOURNAL_FILE = 'journal.json';   // 手工持仓账本，存在 App 私有 files/cache 目录
   const MA_COLORS = { '10': '#3b82f6', '21': '#eab308', '99': '#a855f7',
                       '120': '#ec4899', '180': '#14b8a6', '365': '#f97316' };
   const MA_LIST = [10, 21, 99, 120, 180, 365];
@@ -33,10 +34,17 @@
     snapshot: null,        // 最近一次成功的扫描结果（也写入本地 last_scan.json）
     scanning: false,
     scanError: null,       // 本次扫描过程中发生的致命错误
+    view: 'home',          // 底部导航当前页：'home'=信号首页，'ledger'=持仓账本
+    ledgerTab: 'open',     // 账本 tab：'open'=持仓中，'closed'=已平仓
+    journal: { next_id: 1, trades: [] },   // 从 journal.json 读取的手工账本
+    pendingCloseId: null,  // 平仓弹层正在处理的 trade id
+    pendingDeleteId: null, // 删除确认框正在处理的 trade id
+    addSide: 'SHORT',      // 记一笔表单当前选的方向
     filter: 'all',
     query: '',
     detailCoin: null,
-    chart: null,           // { bars: 带 MA 的 3 日线, sym }
+    chart: null,           // { sym, d3: 带 MA 的 3 日线, d1: 带 MA 的日线 }
+    chartTf: '3d',         // 当前 K 线周期：'3d'=3日线（信号口径） / '1d'=原始日线
     chartRange: 150,
     chartMas: { '10': true, '21': true, '99': true, '120': false, '180': false, '365': false },
     progressHideTimer: null
@@ -657,6 +665,7 @@
     updateMetaLine();
     setScanningUi(state.scanning);
     if (has) updateCountdown();
+    renderLedger();
   }
 
   // ==========================================================================
@@ -666,12 +675,44 @@
     return state.snapshot ? state.snapshot.results.find(r => r.coin === coin) : null;
   }
 
-  function loadChartBars(sym, nowMs) {
+  function loadChartData(sym, nowMs) {
     const daily = loadDailyCache(sym);
     const completed = daily.filter(d => d.t + C.DAY - 1 <= nowMs);
-    if (!completed.length) return [];
-    const bars = C.build3d(completed, C.anchorsForCoin(sym));
-    return C.prepareLong(bars);   // 加 MA10/21/99/120/180/365；chart 直接读这些列
+    if (!completed.length) return { d3: [], d1: [] };
+    // 3 日线：先按 SYMBOLS 的逐年锚点合成，再用 prepareLong 加 MA10/21/99/120/180/365
+    const d3 = C.prepareLong(C.build3d(completed, C.anchorsForCoin(sym)));
+    // 日线：已收盘的完整日线 + 今天正在走的那一根（如果币安已经返回）。
+    //   · 今日这一根只用于图表（空心蜡烛 + “未收盘”提示），不参与 analyzeCoin 的信号判定；
+    //   · 它的高/低/收是“本次扫描时”的盘中快照，重新扫描才会更新；
+    //   · 日线均线会把盘中最新价算进去，所以会随扫描变化。
+    // t 统一 +8h 成“北京墙上时间”，与 3 日线共用日期显示函数。
+    const opened = daily.filter(d => d.t <= nowMs);
+    const dailyWall = opened.map(d => ({
+      t: d.t + C.TZ, open: d.open, high: d.high, low: d.low, close: d.close, volume: d.volume,
+      unclosed: d.t + C.DAY - 1 > nowMs       // 只有最后一根（今天的日线）会为 true
+    }));
+    const d1 = C.prepareLong(dailyWall);
+    return { d3: d3, d1: d1 };
+  }
+
+  function currentChartBars() {
+    const st = state.chart;
+    if (!st) return [];
+    return state.chartTf === '1d' ? st.d1 : st.d3;
+  }
+
+  // 刷新周期按钮高亮、标题、口径提示（切换 3日线/日线 时调用）
+  function updateChartTfUi() {
+    const bars = currentChartBars();
+    const daily = state.chartTf === '1d';
+    const hasUnclosed = !!(state.chart && state.chart.d1 && state.chart.d1.some(b => b.unclosed));
+    $('chart-title').textContent = (daily ? '日线' : '3 日线') + ' · 共 ' + bars.length + ' 根';
+    $('tf-hint').textContent = daily
+      ? (hasUnclosed ? '日线含今日未收盘 · 均线按日线重算' : '日线 · 均线按日线重算')
+      : '信号按 3 日线判定 · 均线按 3 日线算';
+    document.querySelectorAll('#tf-buttons button').forEach(b => {
+      b.classList.toggle('on', b.getAttribute('data-tf') === state.chartTf);
+    });
   }
 
   function buildMaToggles() {
@@ -729,10 +770,10 @@
       stale.classList.add('hidden');
     }
 
-    // 用本机缓存的日线重画 K 线（和结果用同一份数据）
-    const bars = loadChartBars(sym, state.snapshot.nowMs);
-    state.chart = { bars: bars, sym: sym };
-    $('chart-title').textContent = '3 日线 · 共 ' + bars.length + ' 根';
+    // 用本机缓存的日线重建两种周期的 K 线（和信号结果用同一份已完成日线数据）
+    const chartData = loadChartData(sym, state.snapshot.nowMs);
+    state.chart = { sym: sym, d3: chartData.d3, d1: chartData.d1 };
+    updateChartTfUi();
 
     $('detail-mask').classList.remove('hidden');
     $('detail-mask').setAttribute('aria-hidden', 'false');
@@ -846,17 +887,19 @@
   function drawChart() {
     const st = state.chart;
     const cv = $('chart');
-    if (!st || !st.bars || !st.bars.length) {
+    const allBars = currentChartBars();
+    if (!st || !allBars.length) {
       const g = cv.getContext('2d');
       const W = cv.clientWidth || 340, H = cv.clientHeight || 286;
       g.clearRect(0, 0, W, H);
       g.fillStyle = '#8390a5'; g.font = '12px sans-serif';
-      g.fillText('没有可绘制的 3 日线数据', 16, 40);
+      g.fillText('没有可绘制的' + (state.chartTf === '1d' ? '日线' : '3 日线') + '数据', 16, 40);
       $('chart-info').textContent = '';
       return;
     }
     const range = state.chartRange;
-    const bars = range > 0 ? st.bars.slice(-range) : st.bars.slice();
+    const bars = range > 0 ? allBars.slice(-range) : allBars.slice();
+    const isDaily = state.chartTf === '1d';
     const W = Math.max(240, cv.clientWidth || 340);
     const H = cv.clientHeight || 286;
     const dpr = window.devicePixelRatio || 1;
@@ -905,18 +948,36 @@
     g.textAlign = 'right';
     g.fillText(new Date(bars[bars.length - 1].t).toISOString().slice(5, 10), W - padR, H - 4);
 
-    // 蜡烛
-    for (let i = 0; i < bars.length; i++) {
-      const b = bars[i];
-      const x = padL + step * (i + 0.5);
-      const up = b.close >= b.open;
-      g.strokeStyle = up ? '#22c55e' : '#ef4444';
-      g.fillStyle = up ? '#22c55e' : '#ef4444';
-      g.lineWidth = 1;
-      g.beginPath(); g.moveTo(x, y(b.high)); g.lineTo(x, y(b.low)); g.stroke();
-      const y1 = y(Math.max(b.open, b.close));
-      const y2 = y(Math.min(b.open, b.close));
-      g.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+    // 蜡烛。日线选「全部」可能有几千根，step 小于 1px 时改画收盘价折线，避免蜡烛挤成一团。
+    if (step < 1.2) {
+      g.strokeStyle = '#6b9ae8'; g.lineWidth = 1.2; g.beginPath();
+      for (let i = 0; i < bars.length; i++) {
+        const x = padL + step * (i + 0.5), yy = y(bars[i].close);
+        if (i === 0) g.moveTo(x, yy); else g.lineTo(x, yy);
+      }
+      g.stroke();
+    } else {
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        const x = padL + step * (i + 0.5);
+        const up = b.close >= b.open;
+        g.strokeStyle = up ? '#22c55e' : '#ef4444';
+        g.fillStyle = up ? '#22c55e' : '#ef4444';
+        g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x, y(b.high)); g.lineTo(x, y(b.low)); g.stroke();
+        const y1 = y(Math.max(b.open, b.close));
+        const y2 = y(Math.min(b.open, b.close));
+        if (b.unclosed) {
+          // 今日未收盘的日线：空心蜡烛，区别于已收盘的实心蜡烛（浅色只表示方向）
+          g.fillStyle = up ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)';
+          g.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+          g.strokeStyle = up ? '#22c55e' : '#ef4444';
+          g.lineWidth = 1.2;
+          g.strokeRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+        } else {
+          g.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+        }
+      }
     }
 
     // 均线
@@ -938,16 +999,446 @@
     const last = bars[bars.length - 1];
     const chg = last.open ? (last.close / last.open - 1) : null;
     const lines = [];
-    lines.push(st.sym + ' · 共 ' + st.bars.length + ' 根 · 显示最近 ' + bars.length + ' 根');
-    lines.push('最新一根 ' + fmtWall(last.t) + ' 开 → ' + fmtWall(last.t + 3 * C.DAY) + ' 收' +
-      (last.days < 3 ? '（进行中 ' + last.days + '/3 天）' : ''));
+    lines.push(st.sym + ' · ' + (isDaily ? '日线' : '3 日线') + ' · 共 ' + allBars.length +
+      ' 根 · 显示最近 ' + bars.length + ' 根');
+    if (isDaily) {
+      lines.push((last.unclosed ? '最新日线（今日未收盘，盘中快照） ' : '最新已收盘日线 ') +
+        fmtWall(last.t) + ' 开 → ' + fmtWall(last.t + C.DAY) + ' 收');
+    } else {
+      lines.push('最新一根 ' + fmtWall(last.t) + ' 开 → ' + fmtWall(last.t + 3 * C.DAY) + ' 收' +
+        (last.days < 3 ? '（进行中 ' + last.days + '/3 天）' : ''));
+    }
     lines.push('开 ' + fmtPrice(last.open) + '   高 ' + fmtPrice(last.high) +
       '   低 ' + fmtPrice(last.low) + '   收 ' + fmtPrice(last.close) + '   ' + fmtPct(chg));
-    lines.push('MA10 ' + fmtPrice(last.MA10) + '  MA21 ' + fmtPrice(last.MA21) +
+    lines.push((isDaily ? '日线 ' : '') + 'MA10 ' + fmtPrice(last.MA10) + '  MA21 ' + fmtPrice(last.MA21) +
       '  MA99 ' + fmtPrice(last.MA99));
     lines.push('MA120 ' + fmtPrice(last.MA120) + '  MA180 ' + fmtPrice(last.MA180) +
       '  MA365 ' + fmtPrice(last.MA365));
+    if (isDaily && last.unclosed) {
+      lines.push('⚠️ 今日日线还没收盘：空心蜡烛/盘中价仅看盘，不参与信号判定；重新扫描可更新。');
+    }
     $('chart-info').textContent = lines.join('\n');
+  }
+
+  // ==========================================================================
+  // 持仓账本（移植 live/journal.py 的手工账本口径）
+  // --------------------------------------------------------------------------
+  // 与电脑版一致：
+  //   · 用户手工记开仓 / 平仓，不连接币安账户，不下单；
+  //   · 盈亏 =（现价 - 开仓价）× 数量 ×（多 +1 / 空 -1）；
+  //   · 数量不填时 = 保证金 × 杠杆 ÷ 开仓价；
+  //   · 收益率 = 盈亏 ÷ 保证金；汇总里 总盈亏 = 浮动 + 已实现。
+  // 与电脑版不同的鼠标口径：
+  //   · “现价”用【最新已收盘日线的收盘价】（用户指定），不是最新完整 3 日线收盘价；
+  //   · 不在这里做持仓复查（review_position 以后再说）。
+  // 存储：App 私有 files/cache/journal.json，字段与电脑版 journal.json 兼容：
+  //   {next_id, trades:[{id,coin,side,entry,qty,margin,leverage,opened_at,note,
+  //    status,exit,closed_at,exit_reason,pnl}]}
+  // ==========================================================================
+  function defaultJournal() { return { next_id: 1, trades: [] }; }
+
+  function loadJournalFromDisk() {
+    const raw = storageRead(JOURNAL_FILE);
+    if (!raw) return defaultJournal();
+    try {
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.trades)) return defaultJournal();
+      let maxId = 0;
+      for (const t of data.trades) {
+        if (t && Number.isFinite(+t.id)) maxId = Math.max(maxId, +t.id);
+      }
+      if (!Number.isFinite(+data.next_id) || +data.next_id <= maxId) data.next_id = maxId + 1;
+      return data;
+    } catch (e) {
+      return defaultJournal();   // 坏文件不阻塞页面；下次保存会覆盖
+    }
+  }
+  function persistJournal() {
+    storageWrite(JOURNAL_FILE, JSON.stringify(state.journal));
+  }
+  function nowBeijingMinute() {
+    return new Date(Date.now() + C.TZ).toISOString().slice(0, 16).replace('T', ' ');
+  }
+  function parsePositiveNumber(v) {
+    const s = String(v === null || v === undefined ? '' : v).replace(/,/g, '').trim();
+    if (!s) return NaN;
+    const n = Number(s);
+    return (Number.isFinite(n) && n > 0) ? n : NaN;
+  }
+  function fmtAmount(v) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+    return Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function signedAmount(v) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+    return (Number(v) > 0 ? '+' : '') + fmtAmount(v);
+  }
+  function fmtPlain(v) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+    return Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+  function fmtQty(v) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+    return Number(v).toLocaleString('en-US', { maximumFractionDigits: 8 });
+  }
+  function pnlClass(v) {
+    return (v === null || v === undefined) ? 'muted' : (v > 0 ? 'pos' : (v < 0 ? 'neg' : 'muted'));
+  }
+  function signedPctValue(v) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+    return (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%';
+  }
+  function calcTradePnl(trade, price) {
+    if (price === null || price === undefined || !Number.isFinite(+price)) return null;
+    const qty = +trade.qty;
+    if (!Number.isFinite(qty)) return null;
+    const sign = trade.side === 'LONG' ? 1 : -1;
+    return (+price - +trade.entry) * qty * sign;
+  }
+  function latestQuoteFor(sym, nowMs) {
+    // 账本「现价」优先级（用户确认）：
+    //   1) 今日尚未收盘的日线 → 本次扫描时该盘中 K 线的最新收盘价（isIntraday=true）
+    //   2) 没有盘中价（例如未取到当日 K 线）→ 最新已收盘日线的收盘价
+    // 只用扫描缓存，不会为了打开账本偷偷联网；重新扫描才会刷新盘中价。
+    const daily = loadDailyCache(sym);
+    for (let i = daily.length - 1; i >= 0; i--) {
+      if (daily[i].t <= nowMs) {
+        return {
+          close: +daily[i].close,
+          t: daily[i].t,
+          isIntraday: daily[i].t + C.DAY - 1 > nowMs
+        };
+      }
+    }
+    return null;
+  }
+
+  function computeLedgerView() {
+    const journal = state.journal || defaultJournal();
+    const trades = Array.isArray(journal.trades) ? journal.trades : [];
+    const open = [], closed = [];
+    let openMargin = 0, openNotional = 0, floatPnl = 0, closedPnl = 0;
+    let wins = 0, losses = 0, missingPriceCount = 0;
+    for (const t of trades) {
+      if (!t || (t.status !== 'open' && t.status !== 'closed')) continue;
+      const margin = Number(t.margin) || 0;
+      if (t.status === 'closed') {
+        let pnl = null;
+        if (t.pnl !== null && t.pnl !== undefined && Number.isFinite(Number(t.pnl))) pnl = Number(t.pnl);
+        else if (t.exit !== null && t.exit !== undefined) pnl = calcTradePnl(t, Number(t.exit));
+        const pct = (pnl !== null && margin > 0) ? pnl / margin * 100 : null;
+        closed.push({ t: t, pnl: pnl, pct: pct });
+        if (pnl !== null) {
+          closedPnl += pnl;
+          if (pnl > 0) wins++; else if (pnl < 0) losses++;
+        }
+      } else {
+        let price = null, isIntraday = false;
+        if (state.snapshot) {
+          const q = latestQuoteFor(t.coin, state.snapshot.nowMs);
+          if (q) { price = q.close; isIntraday = q.isIntraday; }
+        }
+        const pnl = calcTradePnl(t, price);
+        if (pnl === null) missingPriceCount++; else floatPnl += pnl;
+        const pct = (pnl !== null && margin > 0) ? pnl / margin * 100 : null;
+        open.push({ t: t, price: price, pnl: pnl, pct: pct, isIntraday: isIntraday });
+        openMargin += margin;
+        openNotional += margin * (Number(t.leverage) || 0);
+      }
+    }
+    const floatComplete = open.length === 0 || (!!state.snapshot && missingPriceCount === 0);
+    return {
+      open: open, closed: closed, floatPnl: floatPnl, closedPnl: closedPnl,
+      totalPnl: floatPnl + closedPnl, openMargin: openMargin, openNotional: openNotional,
+      winRate: closed.length ? (wins / closed.length * 100) : null,
+      wins: wins, losses: losses, missingPriceCount: missingPriceCount,
+      floatComplete: floatComplete
+    };
+  }
+
+  function renderLedger() {
+    if (!state.journal) state.journal = defaultJournal();
+    const view = computeLedgerView();
+    const totalKnown = view.floatComplete;
+    const totalCls = totalKnown ? pnlClass(view.totalPnl) : '';
+    const floatCls = view.floatComplete ? pnlClass(view.floatPnl) : 'muted';
+    const closedCls = pnlClass(view.closedPnl);
+    const hero = $('ledger-summary');
+    hero.className = 'book-hero' + (totalKnown && view.totalPnl < 0 ? ' negative' : '');
+
+    let sub;
+    if (!view.open.length && !view.closed.length) {
+      sub = '还没有记录 · 点右上角「＋ 记一笔」开始';
+    } else {
+      sub = '持仓 ' + view.open.length + ' 笔 · 已平 ' + view.closed.length + ' 笔 · 胜率 ' +
+        (view.winRate === null ? '—' : view.winRate.toFixed(1) + '%');
+    }
+    const heroValue = totalKnown ? signedAmount(view.totalPnl) : '—';
+    hero.innerHTML =
+      '<div class="hero-top"><div>' +
+      '<div class="hero-label">总盈亏（浮动 + 已实现）</div>' +
+      '<div class="hero-value ' + totalCls + '">' + esc(heroValue) + ' <small>USDT</small></div>' +
+      '</div><span class="demo-chip">仅本机 · 手工账本</span></div>' +
+      '<div class="hero-sub">' + esc(sub) + '</div>' +
+      '<div class="hero-mini-grid">' +
+      '<div><span>浮动盈亏</span><b class="' + floatCls + '">' + esc(view.floatComplete ? signedAmount(view.floatPnl) : '—') + '</b></div>' +
+      '<div><span>已实现盈亏</span><b class="' + closedCls + '">' + esc(signedAmount(view.closedPnl)) + '</b></div>' +
+      '<div><span>持仓保证金</span><b>' + esc(fmtPlain(view.openMargin)) + '</b></div>' +
+      '</div>';
+
+    // tab 数量 + 高亮
+    $('ledger-open-count').textContent = String(view.open.length);
+    $('ledger-closed-count').textContent = String(view.closed.length);
+    document.querySelectorAll('[data-ledger-tab]').forEach(btn => {
+      const on = btn.getAttribute('data-ledger-tab') === state.ledgerTab;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+
+    const list = $('ledger-list');
+    const isClosed = state.ledgerTab === 'closed';
+    const rows = (isClosed ? view.closed : view.open).slice();
+    rows.sort((a, b) => {
+      const sa = isClosed ? (a.t.closed_at || '') : (a.t.opened_at || '');
+      const sb = isClosed ? (b.t.closed_at || '') : (b.t.opened_at || '');
+      return String(sb).localeCompare(String(sa));
+    });
+
+    if (!rows.length) {
+      list.innerHTML = '<div class="ledger-empty"><div class="big">📒</div><h3>' +
+        (isClosed ? '还没有已平仓记录' : '还没有持仓记录') + '</h3><p>' +
+        (isClosed ? '平仓后的记录会出现在这里，显示已实现盈亏。' :
+          '点右上角的「＋ 记一笔」，记录你实际开的仓。开仓后这里会按盘中价（有的话）或最新已收盘日线收盘价估算浮动盈亏。') +
+        '</p>' +
+        (isClosed ? '' : '<button class="add-trade-btn" type="button" data-ledger-add-empty="1">＋ 记一笔</button>') +
+        '</div>';
+    } else {
+      list.innerHTML = rows.map(item => {
+        const t = item.t;
+        const short = String(t.coin || '').replace(/USDT$/, '');
+        const isLong = t.side === 'LONG';
+        const sideCls = isLong ? 'long' : 'short';
+        const sideCn = isLong ? '多' : '空';
+        const cls = pnlClass(item.pnl);
+        const pnlBlock = item.pnl === null
+          ? '<div class="amt muted">—</div><div class="pct muted">暂无行情</div>'
+          : '<div class="amt ' + cls + '">' + esc(signedAmount(item.pnl)) + ' <small>USDT</small></div>' +
+            '<div class="pct ' + cls + '">' + esc(signedPctValue(item.pct)) + '</div>';
+        const grid = isClosed
+          ? [['开仓价', fmtPrice(t.entry)], ['平仓价', fmtPrice(t.exit)],
+             ['保证金', fmtPlain(t.margin)], ['杠杆', fmtPlain(t.leverage) + '×']]
+          : [['开仓价', fmtPrice(t.entry)],
+             [item.isIntraday ? '盘中价' : '最新日收', item.price === null ? '—' : fmtPrice(item.price)],
+             ['保证金', fmtPlain(t.margin)], ['杠杆', fmtPlain(t.leverage) + '×']];
+        const gridHtml = grid.map(x => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('');
+        const note = isClosed
+          ? '已平 · ' + (t.closed_at || '—') + (t.exit_reason ? ' · ' + t.exit_reason : (t.note ? ' · ' + t.note : ''))
+          : ((t.opened_at || '—') + (t.note ? ' · ' + t.note : ''));
+        const actions = (isClosed ? '' : '<button class="mini-btn" type="button" data-action="close">平仓</button>') +
+          '<button class="mini-btn ghost" type="button" data-action="delete">删</button>';
+        return '<article class="trade-card ' + sideCls + (isClosed ? ' closed' : '') + '" data-id="' + Number(t.id) + '">' +
+          '<div class="trade-head"><div class="trade-name-row">' +
+          '<span class="trade-symbol">' + esc(short) + '</span>' +
+          '<span class="side-badge ' + sideCls + '">' + sideCn + '</span>' +
+          (isClosed ? '<span class="tag none">已平</span>' : '') +
+          '</div><div class="trade-pnl">' + pnlBlock + '</div></div>' +
+          '<div class="trade-grid">' + gridHtml + '</div>' +
+          '<div class="trade-foot"><div class="trade-note">' + esc(note) + '</div>' +
+          '<div class="trade-actions">' + actions + '</div></div>' +
+          '</article>';
+      }).join('');
+    }
+
+    // 重新绑定列表里的按钮（不使用内联 onclick，避免把字符串拼进 JS）
+    list.querySelectorAll('button[data-action]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const card = btn.closest('.trade-card');
+        const id = card ? Number(card.getAttribute('data-id')) : NaN;
+        const action = btn.getAttribute('data-action');
+        if (action === 'close') openLedgerClose(id);
+        else if (action === 'delete') askLedgerDelete(id);
+      });
+    });
+    const emptyAdd = list.querySelector('[data-ledger-add-empty]');
+    if (emptyAdd) emptyAdd.addEventListener('click', openLedgerAdd);
+
+    // 口径脚注
+    const foot = $('ledger-footnote');
+    if (!state.snapshot) {
+      foot.textContent = '还没有行情缓存，暂时无法计算浮动盈亏；先到「信号」页点「开始扫描」。\n浮动盈亏优先用盘中价，没有盘中价时按最新已收盘日线收盘价';
+    } else {
+      let s = '浮动盈亏：有盘中价时按盘中价（上次扫描时未收盘日线的最新价），否则按最新已收盘日线收盘价';
+      s += '\n行情来自 ' + fmtReal(state.snapshot.scannedAt) + ' 的扫描，重新扫描才会更新';
+      if (isSnapshotStale(state.snapshot)) s += ' · 缓存已旧，建议到「信号」页重新扫描';
+      s += '\n不含手续费/滑点 · 收益率 = 浮动盈亏 ÷ 保证金';
+      if (view.missingPriceCount) s += '\n有 ' + view.missingPriceCount + ' 笔缺少日线行情，浮动盈亏未计';
+      foot.textContent = s;
+    }
+  }
+
+  function setAddSide(side) {
+    state.addSide = side === 'LONG' ? 'LONG' : 'SHORT';
+    $('j-side').value = state.addSide;
+    $('j-side-long').classList.toggle('on', state.addSide === 'LONG');
+    $('j-side-short').classList.toggle('on', state.addSide === 'SHORT');
+  }
+  function showFormError(id, msg) {
+    const el = $(id);
+    el.textContent = msg || '';
+    el.classList.toggle('hidden', !msg);
+  }
+  function populateCoinDatalist() {
+    $('j-coin-list').innerHTML = C.COINS.map(c => '<option value="' + esc(c) + '"></option>').join('');
+  }
+
+  function openLedgerAdd() {
+    $('ledger-add-form').reset();
+    showFormError('ledger-form-error', '');
+    setAddSide(state.addSide || 'SHORT');
+    $('ledger-add-mask').classList.remove('hidden');
+    $('ledger-add-mask').setAttribute('aria-hidden', 'false');
+    document.documentElement.style.overflow = 'hidden';
+  }
+  function closeLedgerAdd() {
+    const mask = $('ledger-add-mask');
+    if (mask.classList.contains('hidden')) return;
+    mask.classList.add('hidden');
+    mask.setAttribute('aria-hidden', 'true');
+    document.documentElement.style.overflow = '';
+  }
+  function submitLedgerAdd(e) {
+    if (e) e.preventDefault();
+    let coin = String($('j-coin').value || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (coin.endsWith('USDT')) coin = coin.slice(0, -4);
+    if (!coin) { showFormError('ledger-form-error', '请输入币种，例如 BTC。'); return; }
+    if (!Object.prototype.hasOwnProperty.call(C.SYMBOLS, coin)) {
+      showFormError('ledger-form-error', '币种不在当前 41 个扫描清单里，无法用日线收盘价算盈亏。请先从列表里选。');
+      return;
+    }
+    const entry = parsePositiveNumber($('j-entry').value);
+    if (!Number.isFinite(entry)) { showFormError('ledger-form-error', '开仓价必须是大于 0 的数字。'); return; }
+    const margin = parsePositiveNumber($('j-margin').value);
+    if (!Number.isFinite(margin)) { showFormError('ledger-form-error', '保证金必须是大于 0 的数字。'); return; }
+    const leverage = parsePositiveNumber($('j-lev').value);
+    if (!Number.isFinite(leverage)) { showFormError('ledger-form-error', '杠杆必须是大于 0 的数字。'); return; }
+    let qty;
+    const rawQty = String($('j-qty').value || '').trim();
+    if (rawQty) {
+      qty = parsePositiveNumber(rawQty);
+      if (!Number.isFinite(qty)) { showFormError('ledger-form-error', '数量必须是大于 0 的数字；不填则由保证金×杠杆÷开仓价自动推算。'); return; }
+    } else {
+      qty = margin * leverage / entry;
+    }
+    const note = String($('j-note').value || '').trim().slice(0, 200);
+    const side = ($('j-side').value === 'LONG') ? 'LONG' : 'SHORT';
+    const data = state.journal || defaultJournal();
+    const id = Number(data.next_id) || (data.trades.reduce((m, t) => Math.max(m, +t.id || 0), 0) + 1);
+    data.trades.push({
+      id: id, coin: coin + 'USDT', side: side, entry: entry, qty: qty,
+      margin: margin, leverage: leverage, opened_at: nowBeijingMinute(), note: note,
+      status: 'open', exit: null, closed_at: null, exit_reason: null, pnl: null
+    });
+    data.next_id = id + 1;
+    state.journal = data;
+    persistJournal();
+    closeLedgerAdd();
+    state.ledgerTab = 'open';
+    renderLedger();
+    toast('已记入「持仓中」');
+  }
+
+  function openLedgerClose(id) {
+    const t = (state.journal.trades || []).find(x => Number(x.id) === Number(id));
+    if (!t || t.status !== 'open') return;
+    state.pendingCloseId = Number(id);
+    const short = String(t.coin || '').replace(/USDT$/, '');
+    const sideCn = t.side === 'LONG' ? '多' : '空';
+    $('ledger-close-sub').textContent = short + ' · ' + sideCn + '单 · 开仓价 ' + fmtPrice(t.entry);
+    let price = null, quote = null;
+    if (state.snapshot) { quote = latestQuoteFor(t.coin, state.snapshot.nowMs); if (quote) price = quote.close; }
+    $('ledger-close-summary').innerHTML = '开仓价 ' + esc(fmtPrice(t.entry)) + ' · 数量 ' + esc(fmtQty(t.qty)) +
+      ' · 保证金 ' + esc(fmtPlain(t.margin)) + ' USDT · ' + esc(fmtPlain(t.leverage)) + '×' +
+      '<br>当前参考价：' + (price === null ? '暂无（请手动输入实际平仓价）' :
+        esc(fmtPrice(price)) + '（' + (quote.isIntraday ? '盘中价' : '最新日收') + '）');
+    $('c-price').value = price === null ? '' : String(price);
+    $('c-reason').value = '';
+    showFormError('close-form-error', '');
+    $('ledger-close-mask').classList.remove('hidden');
+    $('ledger-close-mask').setAttribute('aria-hidden', 'false');
+    document.documentElement.style.overflow = 'hidden';
+  }
+  function closeLedgerClose() {
+    const mask = $('ledger-close-mask');
+    if (mask.classList.contains('hidden')) return;
+    mask.classList.add('hidden');
+    mask.setAttribute('aria-hidden', 'true');
+    state.pendingCloseId = null;
+    document.documentElement.style.overflow = '';
+  }
+  function submitLedgerClose(e) {
+    if (e) e.preventDefault();
+    const id = state.pendingCloseId;
+    const t = (state.journal.trades || []).find(x => Number(x.id) === Number(id));
+    if (!t || t.status !== 'open') { showFormError('close-form-error', '找不到这笔持仓，或者它已经平仓了。'); return; }
+    const price = parsePositiveNumber($('c-price').value);
+    if (!Number.isFinite(price)) { showFormError('close-form-error', '平仓价必须是大于 0 的数字。'); return; }
+    t.status = 'closed';
+    t.exit = price;
+    t.exit_reason = String($('c-reason').value || '').trim().slice(0, 200);
+    t.closed_at = nowBeijingMinute();
+    t.pnl = calcTradePnl(t, price);
+    persistJournal();
+    closeLedgerClose();
+    renderLedger();
+    toast('已平仓：' + signedAmount(t.pnl) + ' USDT');
+  }
+
+  function askLedgerDelete(id) {
+    const t = (state.journal.trades || []).find(x => Number(x.id) === Number(id));
+    if (!t) return;
+    state.pendingDeleteId = Number(id);
+    const short = String(t.coin || '').replace(/USDT$/, '');
+    const sideCn = t.side === 'LONG' ? '多' : '空';
+    $('confirm-title').textContent = '删除这笔记录？';
+    $('confirm-desc').textContent = short + ' ' + sideCn + '单 · 开仓价 ' + fmtPrice(t.entry) + '\n' +
+      '删除后无法恢复，盈亏汇总也会重新计算。';
+    $('confirm-mask').classList.remove('hidden');
+    $('confirm-mask').setAttribute('aria-hidden', 'false');
+    document.documentElement.style.overflow = 'hidden';
+  }
+  function closeLedgerConfirm() {
+    const mask = $('confirm-mask');
+    if (mask.classList.contains('hidden')) return;
+    mask.classList.add('hidden');
+    mask.setAttribute('aria-hidden', 'true');
+    state.pendingDeleteId = null;
+    document.documentElement.style.overflow = '';
+  }
+  function confirmLedgerDelete() {
+    if (state.pendingDeleteId === null) return;
+    const id = Number(state.pendingDeleteId);
+    state.journal.trades = (state.journal.trades || []).filter(t => Number(t.id) !== id);
+    persistJournal();
+    closeLedgerConfirm();
+    renderLedger();
+    toast('已删除这笔记录');
+  }
+
+  function switchView(view) {
+    view = view === 'ledger' ? 'ledger' : 'home';
+    state.view = view;
+    $('home-header').classList.toggle('hidden', view !== 'home');
+    $('home-view').classList.toggle('hidden', view !== 'home');
+    $('ledger-header').classList.toggle('hidden', view !== 'ledger');
+    $('ledger-view').classList.toggle('hidden', view !== 'ledger');
+    document.querySelectorAll('#bottom-nav .nav-item').forEach(btn => {
+      const on = btn.getAttribute('data-nav') === view;
+      btn.classList.toggle('active', on);
+      if (on) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
+    });
+    if (view === 'ledger') renderLedger();
+    window.scrollTo(0, 0);
   }
 
   // ==========================================================================
@@ -975,19 +1466,59 @@
 
   // Android 系统返回键：由 MainActivity 调用 window.__androidBack()
   window.__androidBack = function () {
+    if (!$('confirm-mask').classList.contains('hidden')) { closeLedgerConfirm(); return true; }
+    if (!$('ledger-close-mask').classList.contains('hidden')) { closeLedgerClose(); return true; }
+    if (!$('ledger-add-mask').classList.contains('hidden')) { closeLedgerAdd(); return true; }
     if (!$('info-mask').classList.contains('hidden')) { closeInfo(); return true; }
     if (!$('detail-mask').classList.contains('hidden')) { closeDetail(); return true; }
+    if (state.view === 'ledger') { switchView('home'); return true; }
     return false;
   };
 
   function bindEvents() {
     $('btn-scan').addEventListener('click', scanNow);
     $('info-btn').addEventListener('click', openInfo);
+    $('ledger-info-btn').addEventListener('click', openInfo);
+    $('ledger-add-btn').addEventListener('click', openLedgerAdd);
+    $('ledger-add-close').addEventListener('click', closeLedgerAdd);
+    $('ledger-add-cancel').addEventListener('click', closeLedgerAdd);
+    $('ledger-close-x').addEventListener('click', closeLedgerClose);
+    $('ledger-close-cancel').addEventListener('click', closeLedgerClose);
+    $('confirm-cancel').addEventListener('click', closeLedgerConfirm);
+    $('confirm-ok').addEventListener('click', confirmLedgerDelete);
+    $('j-side-short').addEventListener('click', () => setAddSide('SHORT'));
+    $('j-side-long').addEventListener('click', () => setAddSide('LONG'));
+    $('ledger-add-form').addEventListener('submit', submitLedgerAdd);
+    $('ledger-close-form').addEventListener('submit', submitLedgerClose);
+    document.querySelectorAll('[data-ledger-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.ledgerTab = btn.getAttribute('data-ledger-tab') === 'closed' ? 'closed' : 'open';
+        renderLedger();
+      });
+    });
+    document.querySelectorAll('#bottom-nav .nav-item').forEach(btn => {
+      btn.addEventListener('click', () => switchView(btn.getAttribute('data-nav')));
+    });
+    ['ledger-add-mask', 'ledger-close-mask', 'confirm-mask'].forEach(mid => {
+      const mask = $(mid);
+      mask.addEventListener('click', e => {
+        if (e.target !== mask) return;
+        if (mid === 'ledger-add-mask') closeLedgerAdd();
+        else if (mid === 'ledger-close-mask') closeLedgerClose();
+        else closeLedgerConfirm();
+      });
+    });
     $('btn-close-info').addEventListener('click', closeInfo);
     $('btn-close-detail').addEventListener('click', closeDetail);
     $('detail-mask').addEventListener('click', e => { if (e.target === $('detail-mask')) closeDetail(); });
     $('info-mask').addEventListener('click', e => { if (e.target === $('info-mask')) closeInfo(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeInfo(); closeDetail(); } });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (!$('confirm-mask').classList.contains('hidden')) closeLedgerConfirm();
+      else if (!$('ledger-close-mask').classList.contains('hidden')) closeLedgerClose();
+      else if (!$('ledger-add-mask').classList.contains('hidden')) closeLedgerAdd();
+      else { closeInfo(); closeDetail(); }
+    });
 
     $('search').addEventListener('input', e => {
       state.query = e.target.value || '';
@@ -1003,6 +1534,15 @@
       btn.addEventListener('click', () => {
         state.chartRange = Number(btn.getAttribute('data-range')) || 0;
         document.querySelectorAll('#range-buttons button').forEach(b => b.classList.toggle('on', b === btn));
+        drawChart();
+      });
+    });
+    document.querySelectorAll('#tf-buttons button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tf = btn.getAttribute('data-tf');
+        if (tf === state.chartTf) return;
+        state.chartTf = tf;
+        updateChartTfUi();
         drawChart();
       });
     });
@@ -1022,6 +1562,9 @@
     bindEvents();
     buildMaToggles();
     loadSnapshotFromDisk();
+    state.journal = loadJournalFromDisk();
+    populateCoinDatalist();
+    setAddSide(state.addSide || 'SHORT');
     if (state.snapshot && !state.snapshot.nextCloseMs) {
       state.snapshot.nextCloseMs = computeNextCloseMs(state.snapshot.results, state.snapshot.nowMs);
     }

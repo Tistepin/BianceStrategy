@@ -10,7 +10,7 @@ const APK_ROOT = path.resolve(__dirname, '..');
 const WEB = path.join(APK_ROOT, 'web');
 const REF_DIR = path.join(APK_ROOT, 'tools', '_ref');
 const SHOTS = path.join(APK_ROOT, 'docs', 'screenshots', 'ui_test');
-const CHROME = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const CHROME = process.env.CHROME_PATH || 'C:\Program Files\Google\Chrome\Application\chrome.exe';
 fs.mkdirSync(SHOTS, { recursive: true });
 // 可选的 Chrome 临时 profile 目录（用系统临时目录，避免污染 APK 目录）
 const TMPDIR = path.join(require('os').tmpdir(), 'biance-ui-test');
@@ -142,6 +142,32 @@ async function newPage(browser, opts) {
     const chartInfo = await page.locator('#chart-info').innerText();
     check(chartInfo.includes('QNTUSDT') && chartInfo.includes('MA365'), 'K 线信息栏有币种及均线数值');
     console.log('  chart-info:', chartInfo.replace(/\n/g, ' | ').slice(0, 250));
+
+    // 3 日线 → 日线切换（需求：也能按日线画）
+    const chartSizes = await page.evaluate(() => ({
+      tf: window.__bianceApp.state.chartTf,
+      n3: window.__bianceApp.state.chart.d3.length,
+      n1: window.__bianceApp.state.chart.d1.length
+    }));
+    check(chartSizes.tf === '3d' && chartSizes.n1 > chartSizes.n3, '日线根数多于 3 日线：' + JSON.stringify(chartSizes));
+    await page.locator('#tf-buttons button[data-tf="1d"]').click();
+    await page.waitForTimeout(350);
+    const title1 = await page.locator('#chart-title').innerText();
+    const info1 = await page.locator('#chart-info').innerText();
+    check(title1.indexOf('日线 · 共 ') === 0, '切换日线后标题更新：' + title1);
+    check(info1.includes('日线 · 共') && info1.includes('最新已收盘日线') && info1.includes('日线 MA10'), '日线 K 线信息栏正确');
+    check((await page.locator('#tf-hint').innerText()).includes('日线'), '日线口径提示显示');
+    check((await page.locator('#tf-buttons button[data-tf="1d"]').getAttribute('class')).includes('on'), '日线周期按钮高亮');
+    await page.screenshot({ path: path.join(SHOTS, '12_detail_daily_top.png') });
+    await page.locator('#range-buttons button[data-range="0"]').click();
+    await page.waitForTimeout(250);
+    check((await page.locator('#chart-info').innerText()).includes('显示最近 ' + chartSizes.n1 + ' 根'), '日线“全部”范围显示全部日线');
+    await page.screenshot({ path: path.join(SHOTS, '13_detail_daily_all.png') });
+    await page.locator('#tf-buttons button[data-tf="3d"]').click();
+    await page.locator('#range-buttons button[data-range="150"]').click();
+    await page.waitForTimeout(200);
+    check((await page.locator('#tf-hint').innerText()).includes('3 日线'), '切回 3 日线');
+
     await page.locator('#btn-close-detail').click();
     await page.waitForTimeout(150);
     check(!(await page.locator('#detail-mask').isVisible()), '关闭详情弹层');
@@ -152,6 +178,84 @@ async function newPage(browser, opts) {
     check((await page.locator('#info-mask').innerText()).includes('使用说明'), '说明弹层可打开');
     await page.screenshot({ path: path.join(SHOTS, '06_info_sheet.png') });
     await page.locator('#btn-close-info').click();
+
+    // ---------- 持仓账本 / 底部导航 / 记一笔 / 平仓 / 删除确认 ----------
+    console.log('  -- 持仓账本页面 --');
+    check(await page.locator('#bottom-nav .nav-item').count() === 2, '底部导航有 2 个 tab');
+    check((await page.locator('#bottom-nav .nav-item.active').innerText()).includes('信号'), '首页默认高亮「信号」');
+    await page.locator('#bottom-nav .nav-item[data-nav="ledger"]').click();
+    await page.waitForTimeout(200);
+    check(await page.locator('#ledger-view').isVisible() && !(await page.locator('#home-view').isVisible()), '底部导航切换到持仓账本页');
+    check((await page.locator('#bottom-nav .nav-item.active').innerText()).includes('持仓账本'), '持仓账本 tab 高亮');
+    check((await page.locator('#ledger-list .ledger-empty').innerText()).includes('还没有持仓记录'), '空账本显示空状态');
+    const lo = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }));
+    check(lo.sw <= lo.iw, '账本页无横向溢出 ' + JSON.stringify(lo));
+
+    // 记一笔
+    await page.locator('#ledger-add-btn').click();
+    await page.waitForTimeout(200);
+    check(await page.locator('#ledger-add-mask').isVisible(), '点「记一笔」打开表单');
+    await page.locator('#j-coin').fill('QNT');
+    await page.locator('#j-entry').fill('125');
+    await page.locator('#j-margin').fill('1000');
+    await page.locator('#j-lev').fill('5');
+    await page.locator('#j-note').fill('第一类-1B死叉后追空');
+    await page.locator('#ledger-add-form button[type="submit"]').click();
+    await page.waitForTimeout(350);
+    check(await page.locator('#ledger-add-mask').isHidden(), '保存开仓后表单关闭');
+    check(await page.locator('#ledger-list .trade-card').count() === 1, '持仓中新增 1 笔记录');
+    const jrec = await page.evaluate(() => window.__bianceApp.state.journal.trades[0]);
+    check(jrec.coin === 'QNTUSDT' && jrec.side === 'SHORT' && Math.abs(jrec.qty - 40) < 1e-9, '数量自动按 1000×5÷125 = 40 推算');
+    check((await page.locator('#ledger-open-count').innerText()) === '1', '持仓中计数 = 1');
+    const ltxt = await page.locator('#ledger-list').innerText();
+    check(ltxt.includes('QNT') && ltxt.includes('117.78') && ltxt.includes('+288.80') && ltxt.includes('+28.88%'),
+      '按最新已收盘日线 117.78 算浮盈 +288.80 / +28.88%');
+    check(ltxt.includes('最新日收') && !ltxt.includes('盘中价'), '没有盘中价时卡片标签是「最新日收」');
+    check((await page.locator('#ledger-summary').innerText()).includes('+288.80'), '总盈亏包含浮动盈亏 +288.80');
+    check((await page.locator('#ledger-footnote').innerText()).includes('最新已收盘日线收盘价'), '账本脚注写明最新已收盘日线口径');
+    check((await page.evaluate(() => localStorage.getItem('bs3d:journal.json') || '')).includes('QNTUSDT'), 'journal.json 已写入本地存储');
+    await page.screenshot({ path: path.join(SHOTS, '15_ledger_open.png') });
+
+    // 平仓
+    await page.locator('#ledger-list button[data-action="close"]').click();
+    await page.waitForTimeout(200);
+    check(await page.locator('#ledger-close-mask').isVisible(), '点「平仓」打开平仓表单');
+    const defPrice = Number(await page.locator('#c-price').inputValue());
+    check(Math.abs(defPrice - 117.78) < 1e-9, '平仓价默认填最新已收盘日线收盘价 117.78');
+    await page.locator('#c-price').fill('110');
+    await page.locator('#c-reason').fill('测试平仓');
+    await page.locator('#ledger-close-form button[type="submit"]').click();
+    await page.waitForTimeout(300);
+    check((await page.locator('#ledger-open-count').innerText()) === '0', '平仓后持仓中计数 = 0');
+    check((await page.locator('#ledger-closed-count').innerText()) === '1', '已平仓计数 = 1');
+    await page.locator('#ledger-tab-closed').click();
+    await page.waitForTimeout(200);
+    const ctxt = await page.locator('#ledger-list').innerText();
+    check(ctxt.includes('已平') && ctxt.includes('+600.00') && ctxt.includes('测试平仓') && ctxt.includes('110'),
+      '已平仓显示（125−110）×40 = +600.00 和原因');
+    check((await page.locator('#ledger-summary').innerText()).includes('+600.00'), '已实现盈亏 +600.00 进入总盈亏');
+    await page.screenshot({ path: path.join(SHOTS, '16_ledger_closed.png') });
+
+    // 删除一定要弹确认；取消不删，确认才删
+    await page.locator('#ledger-list button[data-action="delete"]').click();
+    await page.waitForTimeout(150);
+    check(await page.locator('#confirm-mask').isVisible(), '点「删」弹出二次确认框');
+    check((await page.locator('#confirm-desc').innerText()).includes('删除后无法恢复'), '确认框提示删除后无法恢复');
+    await page.screenshot({ path: path.join(SHOTS, '17_ledger_delete_confirm.png') });
+    await page.locator('#confirm-cancel').click();
+    await page.waitForTimeout(150);
+    check((await page.locator('#ledger-closed-count').innerText()) === '1', '取消删除后记录仍在');
+    await page.locator('#ledger-list button[data-action="delete"]').click();
+    await page.waitForTimeout(150);
+    await page.locator('#confirm-ok').click();
+    await page.waitForTimeout(250);
+    check((await page.locator('#ledger-closed-count').innerText()) === '0' && (await page.locator('#ledger-list .ledger-empty').count()) === 1,
+      '确认删除后记录移除、空状态显示');
+    check((await page.evaluate(() => window.__bianceApp.state.journal.trades.length)) === 0, '删除后 journal 账本清空');
+
+    await page.locator('#bottom-nav .nav-item[data-nav="home"]').click();
+    await page.waitForTimeout(150);
+    check(await page.locator('#home-view').isVisible(), '底部导航可以切回「信号」首页');
     check(errors.length === 0, '页面无 JS 错误：' + JSON.stringify(errors).slice(0, 500));
     if (errors.length) console.log(errors.join('\n'));
     await ctx.close();
@@ -191,6 +295,15 @@ async function newPage(browser, opts) {
     const ref = JSON.parse(fs.readFileSync(path.join(REF_DIR, 'reference.json'), 'utf8'));
     const mockDaily = {};
     for (const c of Object.keys(ref.coins)) mockDaily[c] = ref.coins[c].daily;
+    // 模拟今天（2026-12-17）正在走、还没收盘的一根日线（只有日线图要画，信号不能用它）。
+    // 参考数据截至 12-15，所以后面会缺 12-16，但不影响“今天未收盘日线”的 UI 验证。
+    const todayOpenMs = Date.UTC(2026, 11, 17, 0, 0, 0);
+    for (const c of Object.keys(mockDaily)) {
+      const arr = mockDaily[c].slice();
+      const base = Number(arr[arr.length - 1][4]);
+      arr.push([todayOpenMs, base, base * 1.012, base * 0.988, base * 1.006, 12345]);
+      mockDaily[c] = arr;
+    }
     const nowMs = Date.parse('2026-12-17T20:50:00+08:00');
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'zh-CN' });
     const page = await ctx.newPage();
@@ -246,7 +359,48 @@ async function newPage(browser, opts) {
     const ci = await page.locator('#chart-info').innerText();
     check(ci.includes('QNTUSDT') && ci.includes('MA365'), 'mock 扫描后详情 K 线有数据');
     await page.screenshot({ path: path.join(SHOTS, '10_after_scan_detail.png') });
+    await page.locator('#tf-buttons button[data-tf="1d"]').click();
+    await page.waitForTimeout(250);
+    const di = await page.locator('#chart-info').innerText();
+    check(di.includes('今日未收盘') && di.includes('⚠️ 今日日线还没收盘'), 'mock 扫描后日线画出今日未收盘 K 线');
+    check((await page.locator('#tf-hint').innerText()).includes('未收盘'), '日线含今日未收盘的提示显示');
+    const dstate = await page.evaluate(() => ({
+      n1: window.__bianceApp.state.chart.d1.length,
+      n3: window.__bianceApp.state.chart.d3.length,
+      unclosed: window.__bianceApp.state.chart.d1.filter(b => b.unclosed).length,
+      lastUnclosed: !!window.__bianceApp.state.chart.d1[window.__bianceApp.state.chart.d1.length - 1].unclosed,
+      qntStatus: window.__bianceApp.state.snapshot.results.find(r => r.coin === 'QNTUSDT').status,
+      qntSignalToday: window.__bianceApp.state.snapshot.results.find(r => r.coin === 'QNTUSDT').signal.is_today
+    }));
+    check(dstate.unclosed === 1 && dstate.lastUnclosed && dstate.n3 === 507, '日线多出 1 根未收盘；3日线仍只用已收盘：' + JSON.stringify(dstate));
+    check(dstate.qntStatus === 'upcoming' && dstate.qntSignalToday === false, '今日未收盘日线没有进入信号判定');
+    await page.screenshot({ path: path.join(SHOTS, '14_daily_unclosed.png') });
     await page.locator('#btn-close-detail').click();
+
+    // 账本：有今日未收盘日线时，浮动盈亏优先用盘中价（本次扫描时的收盘快照）
+    await page.locator('#bottom-nav .nav-item[data-nav="ledger"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#ledger-add-btn').click();
+    await page.waitForTimeout(150);
+    await page.locator('#j-coin').fill('QNT');
+    await page.locator('#j-entry').fill('125');
+    await page.locator('#j-margin').fill('1000');
+    await page.locator('#j-lev').fill('5');
+    await page.locator('#ledger-add-form button[type="submit"]').click();
+    await page.waitForTimeout(300);
+    const itxt = await page.locator('#ledger-list').innerText();
+    check(itxt.includes('盘中价') && itxt.includes('118.49'), '有今日未收盘日线时卡片标签为「盘中价」118.49');
+    check(itxt.includes('+260.53') && itxt.includes('+26.05%'),
+      '盘中价算浮盈 (125−118.48668)×40 = +260.53 / +26.05%');
+    const ifoot = await page.locator('#ledger-footnote').innerText();
+    check(ifoot.includes('盘中价') && ifoot.includes('否则'), '账本脚注写明盘中价优先、否则最新日线收盘价');
+    await page.screenshot({ path: path.join(SHOTS, '18_ledger_intraday.png') });
+    await page.locator('#ledger-list button[data-action="close"]').click();
+    await page.waitForTimeout(150);
+    const intraClose = Number(await page.locator('#c-price').inputValue());
+    check(Math.abs(intraClose - 118.48668) < 1e-5, '有盘中价时平仓表单默认参考价也用盘中价');
+    await page.locator('#ledger-close-cancel').click();
+
     check(errors.length === 0, '扫描流程无 JS 错误：' + JSON.stringify(errors).slice(0, 500));
     if (errors.length) console.log(errors.join('\n'));
     await ctx.close();

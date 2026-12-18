@@ -1,7 +1,7 @@
 # 验证记录 · 币安 3 日线信号（手机手动版）
 
 验证时间：2026-12-17 ～ 2026-12-18（北京时间）
-验证对象：`F:\python\BianceStrategy\APK\release\Biance3DSignal-v1.0.0.apk`
+验证对象：`F:\python\BianceStrategy\APK\release\Biance3DSignal-v1.4.0.apk`
 
 ---
 
@@ -11,7 +11,7 @@
 |---|---|
 | JS 引擎 vs Python 原策略：41 币全部 3 日线逐根对拍 | **通过**，0 失败（361,344 项比较） |
 | 换线日整币结果 vs `run_daily.process_coin` | **通过**，41 币全部一致（含止损/止盈/exit_plan） |
-| 手机视口 UI 自动化（390×844，DPR 2） | **通过**，33 条断言；包含 mock AndroidBridge 全流程扫描 |
+| 手机视口 UI 自动化（390×844，DPR 2） | **通过**，76 条断言；包含账本盘中价优先/回退、账本全流程、底部导航、3 日线↔日线切换、今日未收盘日线、mock AndroidBridge 全流程扫描 |
 | APK 结构 / 签名 / 对齐 | **通过**，aapt2 badging 正确；zipalign OK；v2 + v3 签名 |
 | 真机安装 + 真实币安网络 | **未验证**（本机无 Android 真机；构建机无 Clash 网络） |
 
@@ -70,7 +70,7 @@
 ## 3. 手机视口 UI 自动化
 
 工具：Playwright-core 1.66.0 + 系统 Chrome（headless），视口 **390×844 CSS px**、DPR 2（截图 780×1688）、
-touch + mobile 模式。脚本：`tools/ui_test.js`；日志：`docs/verification/ui_test.log`（33 条 ✅、0 条 ❌）。
+touch + mobile 模式。脚本：`tools/ui_test.js`；日志：`docs/verification/ui_test.log`（76 条 ✅、0 条 ❌）。
 
 覆盖的场景：
 
@@ -87,6 +87,27 @@ touch + mobile 模式。脚本：`tools/ui_test.js`；日志：`docs/verificatio
   扫描后打开 QNT 详情，K 线信息栏正常有数据，无 JS 错误；
 - 隔天打开旧缓存（把 `Date.now()` 冻结到 2026-12-18 09:00）：顶部改为「这是缓存结果」，
   倒计时显示已到换线时间、要求重扫，不再错误显示「今天不是换线日」；无 JS 错误。
+- **日线 K 线切换**（v1.1.0 新增）：QNT 详情的 3 日线共 507 根、日线共 1518 根；
+  点击「日线」后标题为「日线 · 共 1518 根」、提示「日线 · 均线按日线重算」，
+  图表信息栏显示「最新已收盘日线 2026-12-15 08:00 开 → 2026-12-16 08:00 收」与日线 MA10/21/99/…；
+  「全部」范围显示 1518 根；切回 3 日线与 mock 扫描后切换日线均通过，页面无 JS 错误。
+  新截图：`docs/screenshots/08_detail_daily_chart.png`、`09_detail_daily_all.png`。
+- **今日未收盘日线**（v1.2.0 新增）：mock 扫描数据在 2026-12-17 20:50 追加一根当日未收盘日线；
+  日线图多出 1 根 `unclosed=true`（共 1517 根）且为最后一根，提示「日线含今日未收盘 · 均线按日线重算」，
+  信息栏显示「最新日线（今日未收盘，盘中快照）2026-12-17 08:00 开 → 2026-12-18 08:00 收」和
+  「⚠️ 今日日线还没收盘…不参与信号判定」；3 日线根数仍为 507，QNT 状态仍为 `upcoming`、
+  `is_today=false`，信号结果与参考一致（没有把未收盘价算进信号）。截图：`docs/screenshots/10_detail_daily_unclosed.png`。
+- **持仓账本 + 底部导航**（v1.3.0 新增）：底部 2 个 tab 可切换「信号 / 持仓账本」；空账本显示空状态；
+  记一笔 QNT 空单（开仓 125、保证金 1000、杠杆 5、数量不填）→ 自动数量 40、按最新已收盘日线收盘价 117.78
+  算浮盈 +288.80 / +28.88%，并写入本地 `journal.json`；平仓价默认 117.78，改成 110 后
+  已平仓显示（125−110）×40 = +600.00 与原因「测试平仓」；点「删」必弹确认框，
+  取消后记录仍在，确认后记录移除并回空状态；全程无 JS 错误。
+  新截图：`docs/screenshots/11_ledger_open.png`、`12_ledger_closed_position.png`、`13_ledger_delete_confirm.png`。
+- **账本浮动盈亏盘中价优先**（v1.4.0 新增）：
+  - 没有今日未收盘日线时：卡片标签是「最新日收」，按最新已收盘日线 117.78 算浮盈 +288.80 / +28.88%；
+  - mock 扫描数据有 2026-12-17 未收盘日线（合成 close=118.48668）时：卡片标签是「盘中价」118.49，
+    浮盈 +260.53 / +26.05%；平仓表单默认参考价也是 118.48668（盘中价优先）；脚注写明“有盘中价时按盘中价、否则最新已收盘日线收盘价”；
+  - 新截图：`docs/screenshots/14_ledger_intraday.png`。
 
 > 说明：UI 测试里的“币安接口”是 mock 数据（用 F 盘当前本地 1d 数据拼成 kline 数组），不是真实联网。
 > 所有截图存在 `docs/screenshots/`，主目录截图命名与 `ui_test.js` 输出名略有不同。
@@ -97,10 +118,10 @@ touch + mobile 模式。脚本：`tools/ui_test.js`；日志：`docs/verificatio
 
 | 项目 | 结果 |
 |---|---|
-| 文件 | `release/Biance3DSignal-v1.0.0.apk` |
-| 大小 | 99,106 字节 |
-| SHA-256 | `763c037461f9bf27a207e45b5031ca51682a081625ae3ad814ad1f8d6b9e0d84` |
-| 包名 / 版本 | `com.biance.signals` / 1.0.0 (versionCode 1) |
+| 文件 | `release/Biance3DSignal-v1.4.0.apk` |
+| 大小 | 111,394 字节 |
+| SHA-256 | `b53fc852fcf80d1215bb7fb39dda449ed3aa943b4b098432fa3b149b8e71abf5` |
+| 包名 / 版本 | `com.biance.signals` / 1.4.0 (versionCode 5) |
 | minSdk / targetSdk / compileSdk | 26 / 34 / 34 |
 | 应用名 | 币安3日线信号 |
 | 权限 | 仅 `android.permission.INTERNET` |
@@ -124,10 +145,10 @@ APK 内 `assets/web` 的 5 个文件已逐个与 `APK/web` 源文件比对，**�
 
 ```powershell
 $bt = "$env:ANDROID_SDK_ROOT\build-tools\34.0.0"
-& "$bt\aapt2.exe" dump badging APK\release\Biance3DSignal-v1.0.0.apk
-& "$bt\apksigner.bat" verify --verbose --print-certs APK\release\Biance3DSignal-v1.0.0.apk
-& "$bt\zipalign.exe" -c -v 4 APK\release\Biance3DSignal-v1.0.0.apk
-Get-FileHash -Algorithm SHA256 APK\release\Biance3DSignal-v1.0.0.apk
+& "$bt\aapt2.exe" dump badging APK\release\Biance3DSignal-v1.4.0.apk
+& "$bt\apksigner.bat" verify --verbose --print-certs APK\release\Biance3DSignal-v1.4.0.apk
+& "$bt\zipalign.exe" -c -v 4 APK\release\Biance3DSignal-v1.4.0.apk
+Get-FileHash -Algorithm SHA256 APK\release\Biance3DSignal-v1.4.0.apk
 ```
 
 ---

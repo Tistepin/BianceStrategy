@@ -13,7 +13,7 @@
 <div id="app" class="app-shell">
 
   <!-- ======================= 顶栏 ======================= -->
-  <header class="topbar">
+  <header id="home-header" class="topbar">
     <div class="brand">
       <div class="brand-logo" aria-hidden="true">
         <svg viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="3D 信号">
@@ -34,7 +34,7 @@
     <button id="info-btn" class="ghost-btn" type="button" aria-label="打开使用说明">说明</button>
   </header>
 
-  <main>
+  <main id="home-view">
     <!-- ======================= 一键扫描 ======================= -->
     <section class="scan-card" aria-labelledby="scan-title">
       <div class="scan-row">
@@ -129,6 +129,56 @@
     </footer>
   </main>
 
+  <!-- ======================= 持仓账本页（底部导航切换） ======================= -->
+  <header id="ledger-header" class="book-header hidden">
+    <div>
+      <div class="book-eyebrow">我的账本</div>
+      <h1 class="book-title">持仓账本</h1>
+      <div class="book-subtitle">手工记录 · 只存在这台手机</div>
+    </div>
+    <div class="book-header-actions">
+      <button id="ledger-info-btn" class="ghost-btn" type="button">说明</button>
+      <button id="ledger-add-btn" class="add-trade-btn" type="button">＋ 记一笔</button>
+    </div>
+  </header>
+
+  <main id="ledger-view" class="book-main hidden">
+    <section id="ledger-summary" class="book-hero" aria-label="账本总览"></section>
+    <div class="book-tabs" role="tablist" aria-label="持仓状态">
+      <button class="book-tab on" id="ledger-tab-open" data-ledger-tab="open" type="button" role="tab" aria-selected="true">
+        持仓中 <span class="count" id="ledger-open-count">0</span>
+      </button>
+      <button class="book-tab" id="ledger-tab-closed" data-ledger-tab="closed" type="button" role="tab" aria-selected="false">
+        已平仓 <span class="count" id="ledger-closed-count">0</span>
+      </button>
+    </div>
+    <section id="ledger-list" class="trade-list" aria-label="账本记录"></section>
+    <p id="ledger-footnote" class="book-footnote"></p>
+  </main>
+
+  <nav class="bottom-nav" id="bottom-nav" aria-label="底部导航">
+    <button class="nav-item active" type="button" data-nav="home" aria-current="page">
+      <span class="nav-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 18l5-6 4 3 6-8 3 2"/>
+          <circle cx="8" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+          <circle cx="12" cy="15" r="1.3" fill="currentColor" stroke="none"/>
+          <circle cx="18" cy="7" r="1.3" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <span>信号</span>
+    </button>
+    <button class="nav-item" type="button" data-nav="ledger">
+      <span class="nav-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3V4z"/>
+          <path d="M8 4v16M11.5 9h4.5M11.5 13h4.5"/>
+        </svg>
+      </span>
+      <span>持仓账本</span>
+    </button>
+  </nav>
+
   <!-- ======================= 币种详情（底部弹层） ======================= -->
   <div id="detail-mask" class="sheet-mask hidden" aria-hidden="true">
     <section id="detail-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
@@ -159,7 +209,14 @@
               <button data-range="0" type="button">全部</button>
             </div>
           </div>
-          <canvas id="chart" class="chart" aria-label="3 日线 K 线图"></canvas>
+          <div class="tf-row">
+            <div id="tf-buttons" class="seg tf-seg" role="group" aria-label="K 线周期">
+              <button type="button" data-tf="3d" class="on">3 日线</button>
+              <button type="button" data-tf="1d">日线</button>
+            </div>
+            <span id="tf-hint" class="tf-hint">信号按 3 日线判定</span>
+          </div>
+          <canvas id="chart" class="chart" aria-label="K 线图，可在 3 日线与日线间切换"></canvas>
           <div id="ma-toggles" class="ma-toggles" aria-label="均线开关"></div>
           <div id="chart-info" class="chart-info"></div>
         </section>
@@ -192,7 +249,7 @@
         <ol>
           <li>确保手机能正常访问外网（你的 Clash 开着，走系统网络即可；本 App 不需要填代理地址或端口）。</li>
           <li>点「开始扫描」。首次会拉取 41 个币的完整日线，约 10–40 秒；以后只补最近增量。</li>
-          <li>扫描完成后看结果列表。点任意币种看 3 日线 K 线、多空判定和止损/止盈参考。</li>
+          <li>扫描完成后看结果列表。点任意币种看 K 线、多空判定和止损/止盈参考；K 线可在 <b>3 日线 / 日线</b> 之间切换（日线均线按日线收盘重新计算，日线图会包含今天尚未收盘的盘中 K 线）。</li>
         </ol>
 
         <h3>规则从哪里来</h3>
@@ -211,20 +268,32 @@
           <li>如果最新一根 3 日线刚好在今天 08:00 收完，页面会标注「今日换线日」，这是电脑版正式的当日信号口径。</li>
           <li>如果今天不是换线日，页面会明确写「今天不是换线日」，下面展示的是<b>最近一次换线</b>的信号，并标明已过去几天，仅供复盘参考，不冒充今日新信号。</li>
           <li>3 日线只用<b>已经收盘</b>的日线合成；你早上 08:00 前点按钮也不会拿当天没走完的日线来算。</li>
+          <li>详情里的「日线」显示已收盘的 1 日线，并额外画出今天尚未收盘的盘中 K 线（空心蜡烛；高/低/收是本次扫描时的快照，重新扫描才更新）。日线均线会把今日盘中价算进去，仅用于看盘，<b>不参与信号判定</b>；3 日线图仍只用已收盘日线。切换周期后均线按所选周期重新计算，日线图上的 MA10/21 不是 3 日线信号里用的 MA10/21。</li>
         </ul>
 
         <h3>开空为什么写着“代理价”</h3>
         <p>原回测里空单是「信号 K 收盘确认，下一根 3 日线开盘进场」，下一根开盘价要 3 天后才知道。电脑版 live 同样用信号 K 的收盘价做代理预演过滤链，所以手机版也保留这个口径并明确标注。</p>
 
+        <h3>持仓账本（底部第二个 tab）</h3>
+        <p>底部导航有「信号」和「持仓账本」两页。账本是<b>你手工记录的账本</b>，不会连接币安账户，也不会自动同步真实持仓。</p>
+        <ul>
+          <li>点右上角「＋ 记一笔」：填币种、方向、开仓价、保证金、杠杆；数量不填时按「保证金 × 杠杆 ÷ 开仓价」自动算，备注可选。</li>
+          <li>持仓中的盈亏：<b>优先用盘中价</b>（上次扫描时今日未收盘日线的最新价），<b>没有盘中价时按最新已收盘日线收盘价</b>估算（不是最新完整 3 日线收盘价）。盘中价来自上次扫描，重新扫描才更新。收益率 = 浮动盈亏 ÷ 保证金。</li>
+          <li>点「平仓」填入实际平仓价和原因，这笔就进入「已平仓」，按你填的平仓价结算已实现盈亏。</li>
+          <li>「删」一定会先弹出确认框，确认后才删除；删除后无法恢复。</li>
+          <li>账本数据只存在本机 <code>journal.json</code>；不清除应用数据/卸载就会一直保留。</li>
+          <li>没有做「持仓复查」（按回测规则判断该不该平仓）——那部分以后再说。</li>
+        </ul>
+
         <h3>没做的部分（手动版 MVP）</h3>
         <ul>
           <li>没有定时后台扫描、没有推送通知、没有邮件。要更新就点一次「开始扫描」。</li>
-          <li>没有「我的单子」账本、持仓复查、邮件报告、日志页。这些属于电脑版面板的功能，手机版第一阶段不做。</li>
+          <li>没有持仓复查、邮件报告、日志页。这些属于电脑版面板的功能，手机版暂不做。</li>
           <li>不连接币安账户、不下单、不读取 API Key。</li>
         </ul>
 
         <h3>数据保存在哪里</h3>
-        <p>日线缓存和最近一次扫描结果保存在 App 的私有目录里（<code>files/cache</code> 与 <code>files/snapshots</code>）。卸载 App 或清除应用数据就会删除，不会上传到任何服务器。</p>
+        <p>日线缓存、最近一次扫描结果和持仓账本都保存在 App 的私有目录里（<code>files/cache</code>，包括 <code>last_scan.json</code> 和 <code>journal.json</code>）。卸载 App 或清除应用数据就会删除，不会上传到任何服务器。</p>
 
         <h3>遇到错误</h3>
         <ul>
@@ -236,6 +305,111 @@
         <p class="info-disclaimer">本工具只做数据分析与提示，不构成投资建议。</p>
       </div>
     </section>
+  </div>
+
+  <!-- ======================= 账本：记一笔（底部表单） ======================= -->
+  <div id="ledger-add-mask" class="sheet-mask hidden" aria-hidden="true">
+    <section class="sheet add-sheet" role="dialog" aria-modal="true" aria-labelledby="ledger-add-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <div class="sheet-title-wrap">
+          <h2 id="ledger-add-title">记一笔</h2>
+          <div class="sheet-sub">手工记录开仓 · 只保存在这台手机</div>
+        </div>
+        <button id="ledger-add-close" class="ghost-btn" type="button">关闭</button>
+      </div>
+      <form id="ledger-add-form" class="add-form" novalidate>
+        <label class="field">
+          <span class="field-label">币种</span>
+          <input id="j-coin" class="field-input" list="j-coin-list" autocomplete="off"
+                 autocapitalize="characters" spellcheck="false" placeholder="例如 BTC，自动补 USDT">
+          <datalist id="j-coin-list"></datalist>
+          <div class="field-hint">支持扫描清单里的 41 个币；输入 BTC 或 BTCUSDT 都可以。</div>
+        </label>
+        <div class="field">
+          <span class="field-label">方向</span>
+          <div class="side-switch">
+            <button class="side-opt on short" id="j-side-short" data-side="SHORT" type="button">开空 · SHORT</button>
+            <button class="side-opt" id="j-side-long" data-side="LONG" type="button">开多 · LONG</button>
+          </div>
+          <input type="hidden" id="j-side" value="SHORT">
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">开仓价</span>
+            <input id="j-entry" class="field-input" inputmode="decimal" autocomplete="off" placeholder="例如 111.20">
+          </label>
+          <label class="field">
+            <span class="field-label">保证金</span>
+            <input id="j-margin" class="field-input" inputmode="decimal" autocomplete="off" placeholder="1000">
+          </label>
+          <label class="field">
+            <span class="field-label">杠杆</span>
+            <input id="j-lev" class="field-input" inputmode="decimal" autocomplete="off" value="5">
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">数量（可不填）</span>
+          <input id="j-qty" class="field-input" inputmode="decimal" autocomplete="off" placeholder="不填 = 保证金 × 杠杆 ÷ 开仓价">
+          <div class="field-hint">填了数量就按真实成交数量算；只填保证金/杠杆则按回测口径自动推算。</div>
+        </label>
+        <label class="field">
+          <span class="field-label">备注（可选）</span>
+          <input id="j-note" class="field-input" autocomplete="off" placeholder="例如：第一类-1B 死叉后追空">
+        </label>
+        <div class="form-tip">保存后计入「持仓中」，浮动盈亏按盘中价（如有）或最新已收盘日线收盘价估算；不会下单，也不影响信号判定。</div>
+        <div id="ledger-form-error" class="form-error hidden" role="alert"></div>
+        <div class="form-actions">
+          <button class="cancel-btn" id="ledger-add-cancel" type="button">取消</button>
+          <button class="save-btn" type="submit">保存开仓</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- ======================= 账本：平仓（底部表单） ======================= -->
+  <div id="ledger-close-mask" class="sheet-mask hidden" aria-hidden="true">
+    <section class="sheet add-sheet" role="dialog" aria-modal="true" aria-labelledby="ledger-close-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <div class="sheet-title-wrap">
+          <h2 id="ledger-close-title">平仓</h2>
+          <div id="ledger-close-sub" class="sheet-sub"></div>
+        </div>
+        <button id="ledger-close-x" class="ghost-btn" type="button">关闭</button>
+      </div>
+      <form id="ledger-close-form" class="add-form" novalidate>
+        <div id="ledger-close-summary" class="form-tip"></div>
+        <label class="field">
+          <span class="field-label">平仓价</span>
+          <input id="c-price" class="field-input" inputmode="decimal" autocomplete="off" placeholder="输入实际平仓价">
+          <div class="field-hint" id="c-price-hint">默认填入当前参考价（盘中价优先，没有则最新日线收盘价），可改成你的实际成交价。</div>
+        </label>
+        <label class="field">
+          <span class="field-label">平仓原因 / 备注（可选）</span>
+          <input id="c-reason" class="field-input" autocomplete="off" placeholder="例如：触及止盈 / 手动止损">
+        </label>
+        <div class="form-tip">平仓后这笔计入「已平仓」，盈亏 =（平仓价 − 开仓价）× 数量 × 方向；不会向交易所发送任何指令。</div>
+        <div id="close-form-error" class="form-error hidden" role="alert"></div>
+        <div class="form-actions">
+          <button class="cancel-btn" id="ledger-close-cancel" type="button">取消</button>
+          <button class="save-btn" type="submit">确认平仓</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- ======================= 账本：删除确认框（必须二次确认） ======================= -->
+  <div id="confirm-mask" class="confirm-mask hidden" aria-hidden="true">
+    <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+      <div class="confirm-icon" aria-hidden="true">!</div>
+      <h3 id="confirm-title">删除这笔记录？</h3>
+      <p id="confirm-desc">删除后无法恢复。</p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" class="cancel-btn" type="button">取消</button>
+        <button id="confirm-ok" class="danger-btn" type="button">确认删除</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>

@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e13">
+  <meta name="color-scheme" content="dark">
+  <title>持仓账本 · 页面设计稿</title>
+  <link rel="icon" href="data:,">
+  <!-- 复用 App 现有配色、变量和 sheet 样式 -->
+  <link rel="stylesheet" href="../../web/styles.css">
+  <style>
+    /* ===== 仅用于设计稿的样式：底部导航 / 持仓账本页 ===== */
+    .mock-app {
+      min-height: 100vh;
+      max-width: 640px;
+      margin: 0 auto;
+      padding-bottom: calc(86px + env(safe-area-inset-bottom));
+      background:
+        radial-gradient(900px 300px at 50% -90px, rgba(48, 91, 160, .28), transparent 65%),
+        var(--bg);
+    }
+    .book-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: calc(14px + env(safe-area-inset-top)) 16px 9px;
+    }
+    .book-eyebrow { font-size: 10px; color: #7fb6ff; letter-spacing: 1.4px; font-weight: 600; margin-bottom: 1px; }
+    .book-title { font-size: 26px; line-height: 1.3; font-weight: 800; letter-spacing: .3px; }
+    .book-subtitle { font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+    .add-trade-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+      flex: 0 0 auto; height: 42px; padding: 0 15px;
+      border: 0; border-radius: 13px;
+      background: linear-gradient(145deg, #2e7cf0, #1b5bcc);
+      color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .2px;
+      box-shadow: 0 5px 15px rgba(29, 92, 208, .34), inset 0 1px 0 rgba(255, 255, 255, .18);
+      cursor: pointer;
+    }
+    .book-main { padding: 6px 14px 0; }
+    .book-hero {
+      border: 1px solid #25503e; border-radius: 18px; padding: 14px 15px 12px;
+      background: linear-gradient(135deg, #11291e 0%, #101c22 56%, #131b27 100%);
+      box-shadow: var(--shadow);
+    }
+    .hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .hero-label { font-size: 10.5px; color: #91a89d; letter-spacing: .2px; }
+    .hero-value { font-size: 30px; line-height: 1.36; font-weight: 800; letter-spacing: .2px; margin-top: 1px; }
+    .hero-value.pos { color: #7ee2a0; }
+    .hero-value small { font-size: 11px; font-weight: 500; letter-spacing: .4px; color: #879c93; margin-left: 2px; }
+    .demo-chip { border: 1px solid #4a4e2d; background: rgba(50, 49, 22, .55); color: #e7db8d; font-size: 9.5px; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+    .hero-sub { margin-top: 2px; font-size: 10.5px; color: #7f978c; }
+    .hero-mini-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 11px; padding-top: 9px; border-top: 1px solid rgba(107, 152, 130, .2); }
+    .hero-mini-grid span { display: block; font-size: 9.5px; color: #7f978c; margin-bottom: 2px; }
+    .hero-mini-grid b { font-size: 13px; font-weight: 600; color: #d4e1db; letter-spacing: .1px; }
+    .hero-mini-grid b.pos { color: #7ee2a0; }
+    .book-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 9px; }
+    .book-tab {
+      height: 42px; border: 1px solid var(--line); border-radius: 12px;
+      background: #111823; color: var(--dim); font-size: 12.5px; font-weight: 500;
+      display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer;
+    }
+    .book-tab .count { font-size: 10px; padding: 0 5px; border-radius: 999px; background: #1a2432; color: #8290a5; line-height: 1.7; min-width: 17px; text-align: center; }
+    .book-tab.on { background: #1a2c45; border-color: #3b5c8d; color: #d5e4ff; font-weight: 600; }
+    .book-tab.on .count { background: #2c466a; color: #c8dcff; }
+    .trade-card {
+      border: 1px solid var(--line); border-left: 3px solid var(--line);
+      border-radius: 14px; padding: 10px 12px 9px; margin-bottom: 9px; background: var(--panel);
+    }
+    .trade-card.short { border-left-color: var(--red); background: linear-gradient(100deg, rgba(74, 28, 31, .24), var(--panel) 50%); }
+    .trade-card.long { border-left-color: var(--green); background: linear-gradient(100deg, rgba(22, 64, 40, .24), var(--panel) 50%); }
+    .trade-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .trade-name-row { display: flex; align-items: center; gap: 7px; }
+    .trade-symbol { font-size: 21px; line-height: 1.35; font-weight: 800; letter-spacing: .5px; }
+    .side-badge { width: 23px; height: 23px; border-radius: 7px; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 700; }
+    .side-badge.short { background: #3a1c20; color: #fca5a5; }
+    .side-badge.long { background: #123321; color: #7ee2a0; }
+    .trade-pnl { text-align: right; line-height: 1.35; }
+    .trade-pnl .amt { font-size: 16px; font-weight: 700; }
+    .trade-pnl .amt small { font-size: 9.5px; font-weight: 500; opacity: .8; letter-spacing: .2px; }
+    .trade-pnl .pct { font-size: 11px; margin-top: 0; }
+    .trade-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line-soft); }
+    .trade-grid span { display: block; color: var(--dim); font-size: 9.5px; margin-bottom: 1px; }
+    .trade-grid b { color: var(--text-2); font-size: 12.5px; font-weight: 600; letter-spacing: .1px; font-family: Consolas, Menlo, monospace; }
+    .trade-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+    .trade-note { font-size: 10px; color: var(--dim); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .trade-actions { display: flex; gap: 5px; flex: 0 0 auto; }
+    .mini-btn { border: 1px solid #34506f; background: #142034; color: #cfe0ff; border-radius: 8px; padding: 3px 10px; min-height: 28px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .mini-btn.ghost { border-color: var(--line); color: var(--dim); background: #111823; font-weight: 500; }
+    .book-footnote { margin: 7px 2px 0; color: var(--dim-2); font-size: 9.5px; line-height: 1.7; text-align: center; }
+
+    /* ===== 底部导航（两个 tab） ===== */
+    .bottom-nav {
+      position: fixed; z-index: 30; left: 50%; bottom: 0; transform: translateX(-50%);
+      width: 100%; max-width: 640px;
+      display: flex; align-items: stretch; justify-content: space-around;
+      padding: 5px 22px calc(4px + env(safe-area-inset-bottom));
+      background: rgba(13, 18, 26, .95);
+      border-top: 1px solid #223047;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 -10px 28px rgba(0, 0, 0, .28);
+    }
+    .nav-item {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 1px; border: 0; background: transparent; color: var(--dim-2);
+      font-size: 10px; line-height: 1.3; padding: 3px 0 2px; min-height: 52px; cursor: pointer;
+    }
+    .nav-icon { width: 50px; height: 27px; border-radius: 999px; display: grid; place-items: center; color: #748198; }
+    .nav-icon svg { width: 21px; height: 21px; display: block; }
+    .nav-item.active { color: #dbe8ff; font-weight: 600; }
+    .nav-item.active .nav-icon { background: #1a2c46; color: #82bbff; }
+
+    /* ===== 记一笔：底部表单 sheet ===== */
+    .add-sheet { background: #10161f; }
+    .add-form { padding: 10px 14px 20px; overflow-y: auto; }
+    .field { display: block; margin-bottom: 10px; }
+    .field-label { display: block; font-size: 10.5px; color: var(--dim); margin-bottom: 4px; letter-spacing: .2px; }
+    .field-input {
+      width: 100%; height: 42px; border: 1px solid var(--line); border-radius: 11px;
+      background: #0c121b; color: var(--text); padding: 0 11px; font-size: 13px; outline: none;
+      -webkit-appearance: none; appearance: none;
+    }
+    .field-input::placeholder { color: var(--dim-2); font-size: 11.5px; }
+    .field-input:focus { border-color: #3a5b8d; }
+    .field-hint { font-size: 9.5px; color: var(--dim-2); line-height: 1.55; margin-top: 4px; }
+    .side-switch { display: flex; gap: 8px; }
+    .side-opt { flex: 1; height: 41px; border: 1px solid var(--line); border-radius: 11px; background: #111823; color: var(--dim); font-size: 12.5px; cursor: pointer; }
+    .side-opt.on.short { background: #3a1c20; border-color: #7f3a3f; color: #fca5a5; font-weight: 700; }
+    .side-opt.on.long { background: #123321; border-color: #2a6b45; color: #7ee2a0; font-weight: 700; }
+    .form-grid { display: grid; grid-template-columns: 1.15fr 1.15fr .8fr; gap: 8px; }
+    .form-grid .field-input { padding: 0 8px; font-size: 12.5px; }
+    .form-tip { font-size: 10px; color: var(--dim); background: #0d141d; border: 1px solid var(--line-soft); border-radius: 10px; padding: 8px 10px; line-height: 1.65; margin-top: 2px; }
+    .form-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .cancel-btn { flex: 1; height: 45px; border: 1px solid var(--line); border-radius: 12px; background: #151c27; color: var(--text-2); font-size: 13px; }
+    .save-btn { flex: 2; height: 45px; border: 0; border-radius: 12px; background: linear-gradient(145deg, #2e7cf0, #1b5bcc); color: #fff; font-size: 13.5px; font-weight: 700; box-shadow: 0 5px 15px rgba(29, 92, 208, .3); }
+    .mock-note { font-size: 10px; color: #7b8a9e; padding: 0 16px 8px; }
+  </style>
+</head>
+<body>
+<div class="mock-app">
+  <header class="book-header">
+    <div>
+      <div class="book-eyebrow">我的账本</div>
+      <h1 class="book-title">持仓账本</h1>
+      <div class="book-subtitle">手工记录 · 只存在这台手机</div>
+    </div>
+    <button class="add-trade-btn" type="button" onclick="showAdd()">＋ 记一笔</button>
+  </header>
+
+  <main class="book-main">
+    <section class="book-hero">
+      <div class="hero-top">
+        <div>
+          <div class="hero-label">总盈亏（浮动 + 已实现）</div>
+          <div class="hero-value pos">+1,198.98 <small>USDT</small></div>
+        </div>
+        <span class="demo-chip">设计稿 · 演示数据</span>
+      </div>
+      <div class="hero-sub">持仓 2 笔 · 已平 3 笔 · 胜率 66.7%</div>
+      <div class="hero-mini-grid">
+        <div><span>浮动盈亏</span><b class="pos">+698.98</b></div>
+        <div><span>已实现盈亏</span><b class="pos">+500.00</b></div>
+        <div><span>持仓保证金</span><b>1,800</b></div>
+      </div>
+    </section>
+
+    <div class="book-tabs" role="tablist" aria-label="持仓状态">
+      <button class="book-tab on" type="button" role="tab" aria-selected="true">持仓中 <span class="count">2</span></button>
+      <button class="book-tab" type="button" role="tab" aria-selected="false">已平仓 <span class="count">3</span></button>
+    </div>
+
+    <section class="trade-list" aria-label="持仓中">
+      <article class="trade-card short">
+        <div class="trade-head">
+          <div class="trade-name-row">
+            <span class="trade-symbol">QNT</span>
+            <span class="side-badge short">空</span>
+          </div>
+          <div class="trade-pnl">
+            <div class="amt pos">+552.00 <small>USDT</small></div>
+            <div class="pct pos">+55.20%</div>
+          </div>
+        </div>
+        <div class="trade-grid">
+          <div><span>开仓价</span><b>125.00</b></div>
+          <div><span>现价</span><b>111.20</b></div>
+          <div><span>保证金</span><b>1,000</b></div>
+          <div><span>杠杆</span><b>5×</b></div>
+        </div>
+        <div class="trade-foot">
+          <div class="trade-note">12-15 09:30 · 第一类-1B死叉后追空</div>
+          <div class="trade-actions">
+            <button class="mini-btn" type="button">平仓</button>
+            <button class="mini-btn ghost" type="button">删</button>
+          </div>
+        </div>
+      </article>
+
+      <article class="trade-card long">
+        <div class="trade-head">
+          <div class="trade-name-row">
+            <span class="trade-symbol">BTC</span>
+            <span class="side-badge long">多</span>
+          </div>
+          <div class="trade-pnl">
+            <div class="amt pos">+146.98 <small>USDT</small></div>
+            <div class="pct pos">+18.37%</div>
+          </div>
+        </div>
+        <div class="trade-grid">
+          <div><span>开仓价</span><b>42,000</b></div>
+          <div><span>现价</span><b>45,858.4</b></div>
+          <div><span>保证金</span><b>800</b></div>
+          <div><span>杠杆</span><b>2×</b></div>
+        </div>
+        <div class="trade-foot">
+          <div class="trade-note">12-16 10:05 · 回踩 MA180 后做多</div>
+          <div class="trade-actions">
+            <button class="mini-btn" type="button">平仓</button>
+            <button class="mini-btn ghost" type="button">删</button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <p class="book-footnote">浮动盈亏按最近完整 3 日线收盘价估算 · 不含手续费/滑点<br>不是交易所账单 · 只保存在这台手机</p>
+  </main>
+
+  <nav class="bottom-nav" aria-label="底部导航">
+    <button class="nav-item" type="button">
+      <span class="nav-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 18l5-6 4 3 6-8 3 2"/>
+          <circle cx="8" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+          <circle cx="12" cy="15" r="1.3" fill="currentColor" stroke="none"/>
+          <circle cx="18" cy="7" r="1.3" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <span>信号</span>
+    </button>
+    <button class="nav-item active" type="button" aria-current="page">
+      <span class="nav-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3V4z"/>
+          <path d="M8 4v16M11.5 9h4.5M11.5 13h4.5"/>
+        </svg>
+      </span>
+      <span>持仓账本</span>
+    </button>
+  </nav>
+</div>
+
+<!-- ============ 记一笔 的底部表单（设计稿） ============ -->
+<div id="add-mask" class="sheet-mask hidden" aria-hidden="true">
+  <section class="sheet add-sheet" role="dialog" aria-modal="true" aria-labelledby="add-title">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <div class="sheet-title-wrap">
+        <h2 id="add-title">记一笔</h2>
+        <div class="sheet-sub">手工记录开仓 · 只保存在这台手机</div>
+      </div>
+      <button class="ghost-btn" type="button" onclick="hideAdd()">关闭</button>
+    </div>
+    <form class="add-form" onsubmit="return false">
+      <label class="field">
+        <span class="field-label">币种</span>
+        <input class="field-input" value="QNT" placeholder="例如 BTC，自动补 USDT">
+        <div class="field-hint">示例：QNT → QNTUSDT</div>
+      </label>
+      <div class="field">
+        <span class="field-label">方向</span>
+        <div class="side-switch">
+          <button class="side-opt on short" type="button">开空 · SHORT</button>
+          <button class="side-opt" type="button">开多 · LONG</button>
+        </div>
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          <span class="field-label">开仓价</span>
+          <input class="field-input" value="111.20">
+        </label>
+        <label class="field">
+          <span class="field-label">保证金</span>
+          <input class="field-input" value="1000">
+        </label>
+        <label class="field">
+          <span class="field-label">杠杆</span>
+          <input class="field-input" value="5">
+        </label>
+      </div>
+      <label class="field">
+        <span class="field-label">数量（可不填）</span>
+        <input class="field-input" placeholder="不填 = 保证金 × 杠杆 ÷ 开仓价">
+        <div class="field-hint">填了数量就按真实成交数量算；只填保证金/杠杆则按回测口径自动推算。</div>
+      </label>
+      <label class="field">
+        <span class="field-label">备注（可选）</span>
+        <input class="field-input" placeholder="例如：第一类-1B 死叉后追空">
+      </label>
+      <div class="form-tip">保存后计入「持仓中」，浮动盈亏按最新完整 3 日线收盘价估算；不会下单，也不影响信号判定。</div>
+      <div class="form-actions">
+        <button class="cancel-btn" type="button" onclick="hideAdd()">取消</button>
+        <button class="save-btn" type="button">保存开仓</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<script>
+  const addMask = document.getElementById('add-mask');
+  function showAdd() { addMask.classList.remove('hidden'); addMask.setAttribute('aria-hidden', 'false'); }
+  function hideAdd() { addMask.classList.add('hidden'); addMask.setAttribute('aria-hidden', 'true'); }
+  if (location.hash === '#add') showAdd();
+  window.addEventListener('hashchange', () => { if (location.hash === '#add') showAdd(); else hideAdd(); });
+  addMask.addEventListener('click', e => { if (e.target === addMask) hideAdd(); });
+</script>
+</body>
+</html>
