@@ -1,0 +1,6 @@
+第 1-3 步（build3d + 多空全部 K 线）检查 360808 项，失败 0
+第 4 步（整币 analyzeCoin vs process_coin，2026-12-15 20:47）失败 0
+
+✅ ALL PASS · 共 361344 项比较
+(node:6460) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)

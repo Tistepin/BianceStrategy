@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 使用系统自带的 Material 无标题栏主题，不依赖 AndroidX/AppCompat -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0b0e13</item>
+        <item name="android:colorAccent">#4f8df7</item>
+        <item name="android:statusBarColor">#0b0e13</item>
+        <item name="android:navigationBarColor">#0b0e13</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
